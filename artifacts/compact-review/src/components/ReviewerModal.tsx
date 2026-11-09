@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ReviewerIdentity } from '@/hooks/use-reviewer';
 import { User, ChevronDown } from 'lucide-react';
 
-const REVIEWER_NAMES = ['Christina', 'Billy', 'Juliana', 'Patricia'] as const;
+const REVIEWER_NAMES = ['Christina', 'Billy', 'Juliana', 'Patricia', 'Tanvi'] as const;
 type ReviewerName = typeof REVIEWER_NAMES[number];
 
 interface ReviewerModalProps {

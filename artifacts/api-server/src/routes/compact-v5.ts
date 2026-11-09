@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { Router, type IRouter } from "express";
 import { pool } from "@workspace/db";
 import { verifyReviewerToken } from "../lib/reviewer-token.js";
+import { loadReviewExportIndex, REVIEW_RESULT_HEADERS, reviewResultValues } from "../lib/review-export.js";
 import {
   activeDataset,
   candidateWorkflow,
@@ -18,7 +19,6 @@ const router: IRouter = Router();
 const SERVER_MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const GLOBAL_DECISIONS = new Set(["Approve", "Revise", "Reject", "Consolidate", "Needs Discussion"]);
 const REGIONAL_DECISIONS = new Set(["Confirm", "Confirm with Revision", "Disagree", "Needs Discussion", "Pending"]);
-const MASTER_REVIEWERS = ["Christina", "Billy", "Juliana", "Patricia"] as const;
 const MASTER_FIELDS = [
   ["Candidate_ID", "candidate_id"],
   ["Country", "country"],
@@ -863,55 +863,17 @@ async function exportCandidates(req: any, res: any, finalOnly: boolean) {
   if (finalOnly) rows = rows.filter((row) => row.count_in_final_reform_total === 1);
   // The wide master file is a snapshot of the latest opinion from each named
   // reviewer on the current assessment. The append-only history is exported separately.
-  const reviewerDecisions = new Map<string, Map<string, {
-    decision: string;
-    comment: string | null;
-    reviewed_at: string;
-  }>>();
-  if (!finalOnly) {
-    const reviews = await pool.query(
-      `SELECT DISTINCT ON (e.candidate_id, e.assessment_revision, r.display_name)
-              e.candidate_id, e.assessment_revision, r.display_name,
-              e.decision, e.comment, e.created_at
-       FROM compact_v5.review_events e
-       JOIN public.reviewers r ON r.reviewer_id = e.reviewer_id
-       WHERE e.dataset_id = $1 AND e.stage = 'Global'
-         AND r.display_name = ANY($2::text[])
-       ORDER BY e.candidate_id, e.assessment_revision, r.display_name,
-                e.created_at DESC, e.review_event_id DESC`,
-      [id, [...MASTER_REVIEWERS]],
-    );
-    for (const review of reviews.rows) {
-      const key = `${review.candidate_id}:${review.assessment_revision}`;
-      const byReviewer = reviewerDecisions.get(key) ?? new Map();
-      byReviewer.set(String(review.display_name), {
-        decision: review.decision === "Approve" ? "Accept" : String(review.decision),
-        comment: review.comment ?? null,
-        reviewed_at: new Date(review.created_at).toISOString(),
-      });
-      reviewerDecisions.set(key, byReviewer);
-    }
-  }
+  const reviewerDecisions = await loadReviewExportIndex(id);
   const headers = [
     ...MASTER_FIELDS.map(([header]) => header),
     "Current_Assessment_Revision",
     "Baseline_Candidate_Stream",
     "Count_in_Final_Reform_Total_Server_Derived",
-    ...(!finalOnly ? [
-      ...MASTER_REVIEWERS.flatMap((name) => [
-        `${name.toLowerCase()}_decision`,
-        `${name.toLowerCase()}_comment`,
-        `${name.toLowerCase()}_reviewed_at`,
-      ]),
-      "review_count", "has_conflict", "consensus_decision",
-    ] : []),
+    ...REVIEW_RESULT_HEADERS,
   ];
   csv(
     rows.map((row) => {
       const byReviewer = reviewerDecisions.get(`${row.candidate_id}:${row.assessment_revision}`);
-      const latest = MASTER_REVIEWERS.map((name) => byReviewer?.get(name));
-      const decisions = latest.flatMap((review) => review ? [review.decision] : []);
-      const hasConflict = new Set(decisions).size > 1;
       return [
       ...MASTER_FIELDS.map(([, key]) => {
         if (key === "global_review_decision") return row.global_review_decision;
@@ -927,16 +889,7 @@ async function exportCandidates(req: any, res: any, finalOnly: boolean) {
       row.assessment_revision,
       row.baseline.candidate_stream,
       row.count_in_final_reform_total,
-      ...(!finalOnly ? [
-        ...latest.flatMap((review) => [
-          review?.decision ?? null,
-          review?.comment ?? null,
-          review?.reviewed_at ?? null,
-        ]),
-        decisions.length,
-        hasConflict ? "TRUE" : "FALSE",
-        decisions.length && !hasConflict ? decisions[0] : null,
-      ] : []),
+      ...reviewResultValues(byReviewer),
     ];
     }),
     headers,
@@ -989,16 +942,27 @@ router.get("/export/evidence.csv", async (req: any, res): Promise<void> => {
               FROM compact_v5.relationships rel
               WHERE rel.dataset_id = e.dataset_id
                 AND (rel.source_candidate_id = ce.candidate_id OR rel.target_candidate_id = ce.candidate_id)
-            ), '[]'::json) candidate_relationships
+             ), '[]'::json) candidate_relationships,
+             a.candidate_assessment_revision
      FROM compact_v5.evidence e
      LEFT JOIN compact_v5.candidate_evidence ce ON ce.dataset_id = e.dataset_id AND ce.evidence_id = e.evidence_id
      LEFT JOIN compact_v5.evidence_rectangles r ON r.dataset_id = e.dataset_id AND r.evidence_id = e.evidence_id
+      LEFT JOIN (
+        SELECT candidate_id, MAX(assessment_revision) AS candidate_assessment_revision
+        FROM compact_v5.candidate_assessments
+        WHERE dataset_id = $1 GROUP BY candidate_id
+      ) a ON a.candidate_id = ce.candidate_id
      JOIN compact_v5.documents d ON d.dataset_id = e.dataset_id AND d.document_id = e.document_id
      WHERE e.dataset_id = $1 ORDER BY e.evidence_id, ce.candidate_id, r.rectangle_id`,
     [id],
   );
-  const headers = Object.keys(result.rows[0] ?? { evidence_id: "" });
-  csv(result.rows.map((row) => headers.map((key) => row[key])), headers, "evidence-provenance.csv", res);
+  const baseHeaders = [...new Set(result.fields.map((field) => field.name))];
+  const reviews = await loadReviewExportIndex(id);
+  const headers = [...baseHeaders, ...REVIEW_RESULT_HEADERS];
+  csv(result.rows.map((row) => [
+    ...baseHeaders.map((key) => row[key]),
+    ...reviewResultValues(reviews.get(`${row.candidate_id}:${row.candidate_assessment_revision}`)),
+  ]), headers, "evidence-provenance.csv", res);
 });
 
 export default router;

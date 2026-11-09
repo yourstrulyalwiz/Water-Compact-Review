@@ -1,22 +1,20 @@
 import { Router, type IRouter } from "express";
 import { pool } from "@workspace/db";
+import { REVIEWERS, REVIEW_RESULT_HEADERS, reviewResultValues, type ExportOpinion } from "../lib/review-export.js";
 
 const router: IRouter = Router();
 
 // Escape a value for CSV: wrap in double-quotes, doubling any internal quotes.
 // Always quote to avoid ambiguity with commas, newlines, etc.
-function csvCell(value: string | null | undefined): string {
+function csvCell(value: unknown): string {
   if (value === null || value === undefined) return "";
   const str = String(value);
   return `"${str.replace(/"/g, '""')}"`;
 }
 
-function csvRow(values: (string | null | undefined)[]): string {
+function csvRow(values: unknown[]): string {
   return values.map(csvCell).join(",");
 }
-
-// Fixed reviewer order — must match the seeded names in migration 002.
-const REVIEWERS = ["Christina", "Billy", "Juliana", "Patricia"] as const;
 
 // Wide-format header: one row per candidate, reviewer decisions pivoted into columns.
 const HEADER = [
@@ -26,30 +24,14 @@ const HEADER = [
   "standardized_reform_action",
   "llm_inclusion_decision",
   "llm_rationale",
-  // Per-reviewer columns (3 × 4 = 12)
-  "christina_decision",
-  "christina_comment",
-  "christina_reviewed_at",
-  "billy_decision",
-  "billy_comment",
-  "billy_reviewed_at",
-  "juliana_decision",
-  "juliana_comment",
-  "juliana_reviewed_at",
-  "patricia_decision",
-  "patricia_comment",
-  "patricia_reviewed_at",
-  // Cross-reviewer aggregates
-  "review_count",
-  "has_conflict",
-  "consensus_decision",
+  ...REVIEW_RESULT_HEADERS,
 ];
 
 /**
  * GET /api/export/decisions.csv
  *
  * Returns a UTF-8 CSV (with BOM for Excel) in wide format:
- * one row per candidate, with each of the four reviewers' latest decision,
+ * one row per candidate, with each configured reviewer's latest decision,
  * comment, and timestamp in dedicated columns, plus aggregate columns.
  *
  * Accepts the same filter query params as GET /api/candidates.
@@ -143,7 +125,11 @@ router.get("/export/decisions.csv", async (req, res): Promise<void> => {
        -- Patricia
        cr_p.inclusion_decision  AS patricia_decision,
        cr_p.comment             AS patricia_comment,
-       cr_p.created_at          AS patricia_reviewed_at
+       cr_p.created_at          AS patricia_reviewed_at,
+       -- Tanvi
+       cr_t.inclusion_decision  AS tanvi_decision,
+       cr_t.comment             AS tanvi_comment,
+       cr_t.created_at          AS tanvi_reviewed_at
      FROM candidates c
      LEFT JOIN LATERAL (
        SELECT cr.inclusion_decision, cr.comment, cr.created_at
@@ -173,6 +159,13 @@ router.get("/export/decisions.csv", async (req, res): Promise<void> => {
        WHERE r.display_name = 'Patricia' AND cr.candidate_id = c.candidate_id
        ORDER BY cr.created_at DESC LIMIT 1
      ) cr_p ON TRUE
+     LEFT JOIN LATERAL (
+       SELECT cr.inclusion_decision, cr.comment, cr.created_at
+       FROM candidate_reviews cr
+       JOIN reviewers r ON r.reviewer_id::text = cr.reviewer_id
+       WHERE r.display_name = 'Tanvi' AND cr.candidate_id = c.candidate_id
+       ORDER BY cr.created_at DESC LIMIT 1
+     ) cr_t ON TRUE
      ${whereClause}
      ORDER BY c.candidate_id`,
     params,
@@ -185,22 +178,15 @@ router.get("/export/decisions.csv", async (req, res): Promise<void> => {
   ];
 
   for (const row of result.rows) {
-    // Compute cross-reviewer aggregates in the application layer
-    const decisions = [
-      row.christina_decision,
-      row.billy_decision,
-      row.juliana_decision,
-      row.patricia_decision,
-    ].filter(Boolean) as string[];
-
-    const review_count = decisions.length;
-    const unique = new Set(decisions);
-    const has_conflict = review_count >= 2 && unique.size > 1;
-    const consensus_decision =
-      review_count > 0 && !has_conflict ? decisions[0] : null;
-
-    const fmt = (ts: unknown) =>
-      ts ? new Date(ts as string).toISOString() : null;
+    const opinions = new Map<string, ExportOpinion>();
+    for (const name of REVIEWERS) {
+      const prefix = name.toLowerCase();
+      if (row[`${prefix}_decision`]) opinions.set(name, {
+        decision: row[`${prefix}_decision`],
+        comment: row[`${prefix}_comment`],
+        reviewed_at: row[`${prefix}_reviewed_at`],
+      });
+    }
 
     lines.push(
       csvRow([
@@ -210,21 +196,7 @@ router.get("/export/decisions.csv", async (req, res): Promise<void> => {
         row.standardized_reform_action,
         row.llm_inclusion_decision,
         row.llm_rationale,
-        row.christina_decision,
-        row.christina_comment,
-        fmt(row.christina_reviewed_at),
-        row.billy_decision,
-        row.billy_comment,
-        fmt(row.billy_reviewed_at),
-        row.juliana_decision,
-        row.juliana_comment,
-        fmt(row.juliana_reviewed_at),
-        row.patricia_decision,
-        row.patricia_comment,
-        fmt(row.patricia_reviewed_at),
-        String(review_count),
-        has_conflict ? "TRUE" : "FALSE",
-        consensus_decision,
+        ...reviewResultValues(opinions),
       ]),
     );
   }

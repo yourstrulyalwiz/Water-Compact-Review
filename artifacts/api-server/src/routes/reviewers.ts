@@ -2,11 +2,12 @@ import { Router, type IRouter } from "express";
 import rateLimit from "express-rate-limit";
 import { pool } from "@workspace/db";
 import { createReviewerToken } from "../lib/reviewer-token.js";
+import { REVIEWERS } from "../lib/review-export.js";
 
 const router: IRouter = Router();
 
-// The four fixed reviewer names. Any request for a name not in this list is rejected.
-const REVIEWER_NAMES = new Set(["Christina", "Billy", "Juliana", "Patricia"]);
+// Only the configured reviewer names may use prototype attribution.
+const REVIEWER_NAMES = new Set<string>(REVIEWERS);
 
 // Rate limiter — 10 attempts per IP per 15 minutes (same policy as the old login endpoint)
 const authLimiter = rateLimit({
@@ -22,7 +23,7 @@ const authLimiter = rateLimit({
  * POST /api/reviewers/authenticate
  *
  * Accepts { display_name }.
- * No password required — name must be one of the four fixed reviewers.
+ * No password required — name must be in the configured reviewer roster.
  * Returns a signed token for the selected reviewer.
  */
 router.post(

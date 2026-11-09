@@ -485,12 +485,14 @@ export const SubmitEvidenceCorrectionResponse = zod.void()
 
 
 /**
+ * Includes Christina, Billy, Juliana, Patricia and Tanvi decision, comment and reviewed_at columns. Only latest Global opinions on the exported assessment revision enter the informational agreement snapshot.
  * @summary Export active dataset and current assessment with each named reviewer's latest decision, comments, and consensus snapshot
  */
 export const ExportMasterCsvResponse = zod.unknown()
 
 
 /**
+ * Includes the same individual reviewer result and informational agreement columns as the master export, including Tanvi. Reviewer agreement does not change the server-side final-count gate.
  * @summary Export only rows passing the server-side final-count gate
  */
 export const ExportFinalApprovedCsvResponse = zod.unknown()
@@ -503,6 +505,7 @@ export const ExportReviewHistoryCsvResponse = zod.unknown()
 
 
 /**
+ * Preserves evidence and rectangle rows, with each linked candidate's latest Global reviewer results on its current assessment revision, including Tanvi decision, comment and reviewed_at columns.
  * @summary Export active dataset evidence and provenance
  */
 export const ExportEvidenceCsvResponse = zod.unknown()
