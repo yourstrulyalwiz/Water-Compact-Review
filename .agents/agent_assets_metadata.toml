@@ -1,0 +1,16 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "-SqIKBEPSviZDdZw3oNk9"
+uri = "file://attached_assets/decisions_final_first_run_092826_1790708453794.csv"
+type = "table"
+title = "Original first-run review results"
+description = "Original CSV, openable in Excel. Includes Cambodia (79 rows), Jamaica (40 rows), and Sierra Leone (70 rows), with individual reviewer decisions, comments, and the consensus-decision column. Source file preserved unchanged."
+logical_id = "0b428dd8-e6b8-4027-bb3a-313cfe931a65"
+content_hash = "sha256:33fc85de03b3cd5fbd75d5474e082bc4099188fd550f356589c9043080cde48c"
+size = 84159
+mtime_ms = 1790708453782
+storage_uri = "gcs://replit-rams-assets-picard/rams/assets/repl:030872b1-6846-4f8e-83bb-752013a4e146/0b428dd8-e6b8-4027-bb3a-313cfe931a65/37cc001b-f668-4fcc-95ca-e1441be64dc9"
+storage_version_token = "1794191677888743"
+content_type = "text/csv"
