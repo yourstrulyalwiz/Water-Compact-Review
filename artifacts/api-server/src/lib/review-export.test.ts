@@ -120,6 +120,38 @@ test("isolated API: Tanvi selection, save/reload, all exports and revision isola
     await save("Global", "Reject", "Earlier opinion");
     await save("Global", "Approve", comment);
     await save("Regional", "Disagree", "Must not overwrite Global export opinion");
+    const listRow = async () => {
+      const list = ListCandidatesResponse.parse(await (await get("/candidates?limit=1")).json());
+      return list.candidates[0]!;
+    };
+    const summaries = (await listRow()).latest_global_opinions ?? [];
+    const tanviSummary = summaries.find(item => item.reviewer_id === identity.reviewer_id)!;
+    assert.equal(tanviSummary.decision, "Approve");
+    assert.equal(tanviSummary.assessment_revision, candidate.assessment_revision);
+    assert.equal(summaries.filter(item => item.reviewer_id === identity.reviewer_id).length, 1);
+    assert.deepEqual(Object.keys(tanviSummary).sort(),
+      ["assessment_revision", "created_at", "decision", "event_id", "reviewer_id"]);
+    const billy = await authenticate("Billy");
+    const billyResponse = await fetch(`${base}/candidates/${id}/reviews`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${billy.token}` },
+      body: JSON.stringify({ stage: "Global", decision: "Needs Discussion", expected_assessment_revision: candidate.assessment_revision }),
+    });
+    assert.equal(billyResponse.status, 201);
+    const bothReviewers = (await listRow()).latest_global_opinions!;
+    assert.equal(bothReviewers.find(item => item.reviewer_id === identity.reviewer_id)?.decision, "Approve");
+    assert.equal(bothReviewers.find(item => item.reviewer_id === billy.reviewer_id)?.decision, "Needs Discussion");
+    for (const [token, revision, expectedStatus] of [
+      ["invalid-token", candidate.assessment_revision, 401],
+      [identity.token, Number(candidate.assessment_revision) + 10, 409],
+    ] as const) {
+      const failed = await fetch(`${base}/candidates/${id}/reviews`, {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ stage: "Global", decision: "Reject", expected_assessment_revision: revision }),
+      });
+      assert.equal(failed.status, expectedStatus);
+    }
+    assert.deepEqual((await listRow()).latest_global_opinions, bothReviewers);
     const reloaded = await (await get(`/candidates/${id}`)).json();
     assert.ok(JSON.stringify(reloaded).includes(JSON.stringify(comment).slice(1, -1)));
     const master = await download("master");
@@ -165,6 +197,7 @@ test("isolated API: Tanvi selection, save/reload, all exports and revision isola
       [dataset_id, id, candidate.assessment_revision],
     );
     assert.equal((await download("master")).rows.find(row => row.Candidate_ID === id)?.tanvi_decision, "");
+    assert.deepEqual((await listRow()).latest_global_opinions, []);
     assert.ok((await download("evidence")).rows.filter(row => row.candidate_id === id).every(row => row.tanvi_decision === ""));
     const after = await pool.query("SELECT review_event_id, md5(to_jsonb(e)::text) AS hash FROM compact_v5.review_events e");
     const hashes = new Map(after.rows.map(row => [row.review_event_id, row.hash]));

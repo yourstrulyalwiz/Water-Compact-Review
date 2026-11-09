@@ -243,10 +243,21 @@ export interface StatsResponse {
 
 export interface JsonRecord { [key: string]: unknown }
 
+export interface CandidateReviewOpinion {
+  event_id: string;
+  reviewer_id: string;
+  decision: string;
+  assessment_revision: number;
+  created_at: string;
+}
+
 /**
  * Dataset-scoped candidate baseline, current assessment, derived workflow state, and final-count gate.
  */
-export type V5Candidate = JsonRecord;
+export type V5Candidate = JsonRecord & {
+  /** Latest saved Global opinion per reviewer on this candidate's current assessment revision. Personal review progress, not official approval; excludes comments and historical revisions. */
+  latest_global_opinions?: CandidateReviewOpinion[];
+};
 
 export interface V5CandidateListResponse {
   candidates: V5Candidate[];

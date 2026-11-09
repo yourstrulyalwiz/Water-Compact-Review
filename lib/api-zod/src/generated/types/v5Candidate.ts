@@ -5,9 +5,13 @@
  * Water Compact Review API
  * OpenAPI spec version: 0.1.0
  */
+import type { CandidateReviewOpinion } from './candidateReviewOpinion';
 import type { JsonRecord } from './jsonRecord';
 
 /**
  * Dataset-scoped candidate baseline, current assessment, derived workflow state, and final-count gate.
  */
-export type V5Candidate = JsonRecord;
+export type V5Candidate = JsonRecord & {
+  /** Latest saved Global opinion per reviewer on this candidate's current assessment revision. Personal review progress, not official approval; excludes comments and historical revisions. */
+  latest_global_opinions?: CandidateReviewOpinion[];
+};

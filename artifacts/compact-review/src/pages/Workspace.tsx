@@ -6,9 +6,11 @@ import { AlertTriangle, ChevronLeft, ChevronRight, Download, FileSignature, File
 import { PdfViewer } from '@/components/PdfViewer';
 import { ReviewerModal } from '@/components/ReviewerModal';
 import { ReviewDecisionForm } from '@/components/ReviewDecisionForm';
+import { CandidateReviewStatus } from '@/components/CandidateReviewStatus';
 import { ReviewEventCard, reviewEventKey, type ReviewEvent } from '@/components/ReviewEventCard';
 import { useReviewer } from '@/hooks/use-reviewer';
 import { loadAllCandidates } from '@/lib/load-all-candidates';
+import { mergeCurrentGlobalOpinions } from '@/lib/candidate-review-status';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -135,6 +137,10 @@ export default function Workspace() {
   const recordSavedReview = (candidateId: string, savedReview: ReviewEvent) => {
     // Individual opinions do not alter assessments, evidence, or stage status.
     // Patch just the history instead of refetching/replacing the workspace.
+    setAllCandidates(current => current.map(candidate => getCandidateId(candidate) === candidateId
+      ? { ...candidate, latest_global_opinions: mergeCurrentGlobalOpinions(
+        candidate.latest_global_opinions, [savedReview], candidateId, Number(candidate.assessment_revision),
+      ) } : candidate));
     setDetail(current => {
       if (!current || getCandidateId(current) !== candidateId) return current;
       const events: ReviewEvent[] = Array.isArray(current.review_events) ? current.review_events :
@@ -161,7 +167,10 @@ export default function Workspace() {
         return { ...current, review_events: [...events.values()], has_unresolved_disagreement: history.has_unresolved_disagreement };
       });
       setAllCandidates(current => current.map(candidate => getCandidateId(candidate) === candidateId
-        ? { ...candidate, has_unresolved_disagreement: history.has_unresolved_disagreement } : candidate));
+        ? { ...candidate, has_unresolved_disagreement: history.has_unresolved_disagreement,
+          latest_global_opinions: mergeCurrentGlobalOpinions(
+            candidate.latest_global_opinions, history.events, candidateId, Number(candidate.assessment_revision),
+          ) } : candidate));
     }).catch(() => {
       if (historyRequests.current[candidateId] === request) {
         setError('Your review is saved. The latest shared history could not be loaded; your response is still shown below.');
@@ -257,6 +266,13 @@ export default function Workspace() {
       if (!alive) return;
       const candidateDetail = flattenCandidate(d?.candidate ?? d?.detail ?? d);
       setDetail(candidateDetail);
+      // Opening a candidate also refreshes its personal progress for other sessions.
+      setAllCandidates(current => current.map(candidate =>
+        getCandidateId(candidate) === selectedId
+          ? { ...candidate, latest_global_opinions: mergeCurrentGlobalOpinions(
+            candidate.latest_global_opinions, candidateDetail.review_events ?? [],
+            selectedId, Number(candidate.assessment_revision),
+          ) } : candidate));
       setRelationships(Array.isArray(candidateDetail.relationships) ? candidateDetail.relationships : []);
       const evidence = evidenceOf(candidateDetail);
        const first = evidence.find((e: AnyRecord) => /canonical action/i.test(val(e, 'link_role', 'evidence_role', 'Evidence_Role', 'anchor_role', 'role'))) || evidence[0];
@@ -364,7 +380,7 @@ export default function Workspace() {
               return <button key={id} data-testid={`candidate-${id}`} onClick={() => selectCandidate(id)} className={cn('w-full text-left p-3 border-b border-border transition-colors hover:bg-slate-50', isSelected ? 'bg-slate-100 border-l-2 border-l-primary' : 'border-l-2 border-l-transparent')}>
                 <div className="flex justify-between items-start mb-1.5"><div className="flex items-center gap-1.5"><span className="font-mono text-xs font-semibold text-slate-700">{id}</span><Badge variant="outline" className="text-[10px] px-1 h-4">{countryCode(c)}</Badge>{issues && <AlertTriangle className="w-3 h-3 text-amber-500" />}</div><Badge variant="outline" className={cn('text-[9px] px-1 h-auto max-w-36 text-right', streamClass(stream))}>{stream || 'Stream unavailable'}</Badge></div>
                 <p className="text-xs text-foreground line-clamp-2 leading-relaxed mb-2 font-medium">{titleOf(c) || <><span className="text-slate-400 italic">Source excerpt · </span>{sourceExcerpt(c) || 'No action statement or excerpt available'}</>}</p>
-                <div className="flex gap-2 items-center"><Badge variant="secondary" className="text-[9px] px-1 h-3.5">{val(c, 'final_status', 'Final_Status') || 'Pending'}</Badge>{criteriaPass(c) && <span className="text-[9px] text-emerald-700">6/6 criteria</span>}</div>
+                <div className="flex flex-wrap gap-x-2 gap-y-1.5 items-center"><Badge variant="secondary" className="text-[9px] px-1 h-3.5">{val(c, 'final_status', 'Final_Status') || 'Pending'}</Badge>{criteriaPass(c) && <span className="text-[9px] text-emerald-700">6/6 criteria</span>}<CandidateReviewStatus opinions={c.latest_global_opinions} reviewer={reviewer} revision={Number(c.assessment_revision)} /></div>
               </button>;
             })}
           </div></ScrollArea>

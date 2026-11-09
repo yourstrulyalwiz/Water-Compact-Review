@@ -90,7 +90,7 @@ export async function candidateWorkflow(datasetId: string, candidateId: string, 
     [datasetId, candidateId, revision],
     ),
     pool.query(
-      `SELECT stage, reviewer_id, decision, created_at, review_event_id
+      `SELECT stage, reviewer_id, decision, assessment_revision, created_at, review_event_id
        FROM compact_v5.review_events
        WHERE dataset_id = $1 AND candidate_id = $2 AND assessment_revision = $3
        ORDER BY created_at DESC, review_event_id DESC`,
@@ -124,7 +124,7 @@ export async function candidateWorkflows(
          SELECT * FROM unnest($2::text[], $3::integer[]) AS current(candidate_id, revision)
        )
        SELECT DISTINCT ON (e.candidate_id, e.stage, e.reviewer_id)
-              e.candidate_id, e.stage, e.reviewer_id, e.decision, e.created_at, e.review_event_id
+              e.candidate_id, e.stage, e.reviewer_id, e.decision, e.assessment_revision, e.created_at, e.review_event_id
        FROM current_revisions c
        JOIN compact_v5.review_events e
          ON e.dataset_id = $1 AND e.candidate_id = c.candidate_id AND e.assessment_revision = c.revision
@@ -163,9 +163,25 @@ function deriveWorkflow(resolutionRows: Record<string, unknown>[], eventRows: Re
   const global = byStage.get("Global") ?? byStage.get("global");
   const regional = byStage.get("Regional") ?? byStage.get("regional");
   const latestPerReviewer = new Map<string, string>();
+  const latestGlobalOpinions = new Map<string, {
+    event_id: string; reviewer_id: string; decision: string;
+    assessment_revision: number; created_at: string;
+  }>();
   for (const event of eventRows) {
     const key = `${event.stage}:${event.reviewer_id}`;
     if (!latestPerReviewer.has(key)) latestPerReviewer.set(key, String(event.decision));
+    // Both callers supply newest-first events scoped to the current revision.
+    // Reuse that query rather than loading full histories for every list card.
+    const reviewerId = String(event.reviewer_id);
+    if (event.stage === "Global" && !latestGlobalOpinions.has(reviewerId)) {
+      latestGlobalOpinions.set(reviewerId, {
+        event_id: String(event.review_event_id),
+        reviewer_id: reviewerId,
+        decision: String(event.decision),
+        assessment_revision: Number(event.assessment_revision),
+        created_at: new Date(event.created_at as string | Date).toISOString(),
+      });
+    }
   }
   const decisionsByStage = new Map<string, Set<string>>();
   for (const [key, decision] of latestPerReviewer) {
@@ -181,6 +197,7 @@ function deriveWorkflow(resolutionRows: Record<string, unknown>[], eventRows: Re
     ([stage, values]) => values.size > 1 && !resolvedStages.has(stage),
   );
   return {
+    latestGlobalOpinions: [...latestGlobalOpinions.values()],
     globalDecision: (global?.decision as string | undefined) ?? null,
     regionalDecision: (regional?.decision as string | undefined) ?? null,
     reviewResolution: null,

@@ -14,6 +14,7 @@ export * from './candidate';
 export * from './candidateDetail';
 export * from './candidateListResponse';
 export * from './candidateReview';
+export * from './candidateReviewOpinion';
 export * from './candidateReviewsResponse';
 export * from './countByKey';
 export * from './document';

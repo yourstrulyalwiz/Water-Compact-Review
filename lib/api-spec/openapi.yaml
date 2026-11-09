@@ -1110,7 +1110,23 @@ components:
     V5Candidate:
       allOf:
         - $ref: "#/components/schemas/JsonRecord"
+        - type: object
+          properties:
+            latest_global_opinions:
+              type: array
+              description: Latest saved Global opinion per reviewer on this candidate's current assessment revision. Personal review progress, not official approval; excludes comments and historical revisions.
+              items: { $ref: "#/components/schemas/CandidateReviewOpinion" }
       description: Dataset-scoped candidate baseline, current assessment, derived workflow state, and final-count gate.
+
+    CandidateReviewOpinion:
+      type: object
+      required: [event_id, reviewer_id, decision, assessment_revision, created_at]
+      properties:
+        event_id: { type: string }
+        reviewer_id: { type: string }
+        decision: { type: string }
+        assessment_revision: { type: integer }
+        created_at: { type: string }
 
     V5CandidateListResponse:
       type: object

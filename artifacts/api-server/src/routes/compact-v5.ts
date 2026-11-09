@@ -275,6 +275,7 @@ async function loadCandidates(id: string) {
         six_criteria_pass: isSixCriteriaPass(assessment),
         count_in_final_reform_total: count ? 1 : 0,
         has_unresolved_disagreement: workflow.unresolvedDisagreement,
+        latest_global_opinions: workflow.latestGlobalOpinions,
         qa_sample: qaChecks.length > 0,
         qa_checks: qaChecks,
       };

@@ -136,7 +136,15 @@ export const ListCandidatesQueryParams = zod.object({
 })
 
 export const ListCandidatesResponse = zod.object({
-  "candidates": zod.array(zod.record(zod.string(), zod.unknown()).describe('Dataset-scoped candidate baseline, current assessment, derived workflow state, and final-count gate.')),
+  "candidates": zod.array(zod.record(zod.string(), zod.unknown()).and(zod.object({
+  "latest_global_opinions": zod.array(zod.object({
+  "event_id": zod.string(),
+  "reviewer_id": zod.string(),
+  "decision": zod.string(),
+  "assessment_revision": zod.int(),
+  "created_at": zod.string()
+})).optional().describe('Latest saved Global opinion per reviewer on this candidate\'s current assessment revision. Personal review progress, not official approval; excludes comments and historical revisions.')
+})).describe('Dataset-scoped candidate baseline, current assessment, derived workflow state, and final-count gate.')),
   "total": zod.number(),
   "page": zod.number(),
   "limit": zod.number(),
@@ -151,7 +159,15 @@ export const GetCandidateParams = zod.object({
   "candidateId": zod.coerce.string()
 })
 
-export const GetCandidateResponse = zod.record(zod.string(), zod.unknown()).describe('Dataset-scoped candidate baseline, current assessment, derived workflow state, and final-count gate.').and(zod.object({
+export const GetCandidateResponse = zod.record(zod.string(), zod.unknown()).and(zod.object({
+  "latest_global_opinions": zod.array(zod.object({
+  "event_id": zod.string(),
+  "reviewer_id": zod.string(),
+  "decision": zod.string(),
+  "assessment_revision": zod.int(),
+  "created_at": zod.string()
+})).optional().describe('Latest saved Global opinion per reviewer on this candidate\'s current assessment revision. Personal review progress, not official approval; excludes comments and historical revisions.')
+})).describe('Dataset-scoped candidate baseline, current assessment, derived workflow state, and final-count gate.').and(zod.object({
   "evidence": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
   "relationships": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
   "review_events": zod.array(zod.record(zod.string(), zod.unknown())).optional()

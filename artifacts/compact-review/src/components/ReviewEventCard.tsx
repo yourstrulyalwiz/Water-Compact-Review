@@ -1,6 +1,7 @@
 import { Badge } from '@/components/ui/badge';
 
 export type ReviewEvent = {
+  candidate_id?: string;
   event_id?: string | number;
   review_event_id?: string | number;
   review_id?: string | number;
