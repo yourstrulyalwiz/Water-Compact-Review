@@ -14,3 +14,17 @@ mtime_ms = 1790708453782
 storage_uri = "gcs://replit-rams-assets-picard/rams/assets/repl:030872b1-6846-4f8e-83bb-752013a4e146/0b428dd8-e6b8-4027-bb3a-313cfe931a65/37cc001b-f668-4fcc-95ca-e1441be64dc9"
 storage_version_token = "1794191677888743"
 content_type = "text/csv"
+
+[[outputs]]
+id = "y8eaWr4VMrHxdkV1VbXJL"
+uri = "file://generated-artifacts/review-exports/2026-12-03/tanvi-review-history-through-2026-11-19.csv"
+type = "table"
+title = "Tanvi’s review history through November 19"
+description = "Excel-compatible CSV retrieved read-only from production: 180 saved review events across 178 candidates, including 144 entries with comments, dated November 9–19, 2026 UTC. Includes candidate IDs, decisions, comments and timestamps; all historical entries retained, not just the latest decision. Production data was not changed."
+logical_id = "5fc1b189-370d-4139-83c4-7d9721186645"
+content_hash = "sha256:86f6fac61a8fc3402b5e65b3bbc0efd4c24090de27c957aa38cbe660a7030559"
+size = 44515
+mtime_ms = 1796312921698
+storage_uri = "gcs://replit-rams-assets-picard/rams/assets/repl:030872b1-6846-4f8e-83bb-752013a4e146/5fc1b189-370d-4139-83c4-7d9721186645/7fb1765e-94e9-414b-963d-f77d0706677a"
+storage_version_token = "1796312975501136"
+content_type = "text/csv"
