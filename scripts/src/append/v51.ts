@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import additions from './annex-d-v51.json' with { type: 'json' };
 import { createHash } from 'node:crypto';
 import { canonical, timingKeys, type Row, type Table } from './columns.js';
 
@@ -6,6 +7,16 @@ const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const text = (value: unknown) => typeof value === 'string' && value.trim().length > 0;
 export const domain = (s: string) => s.replace(/^\d+\.\s*/, '');
 export const excluded = 'High-confidence Non-reform';
+
+// Earlier signed handoffs preserve their original source questions. Only the
+// approved pairs are resolved offline. The destination still checks every row.
+export function isV51Addition(parent: string, label: string) {
+  return additions.some((a) => a.Tier1_Domain === parent && a.Tier2_Category === label);
+}
+
+export function openSourceCategories(questions: Row[]) {
+  return questions.filter((q) => !isV51Addition(q.Tier1_Domain, q.Tier2_Category));
+}
 
 export function validateTiming(row: Row, assessed = true) {
   const { candidate_id: id, target_date_status: status, target_date: date, target_date_source: note } = row;

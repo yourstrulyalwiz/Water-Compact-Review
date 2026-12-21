@@ -63,6 +63,18 @@ def key_by(rows, key):
     return result
 
 
+def expand_annex(annex, questions):
+    # Preserve the Phase 1 audit. Resolve only the approved domain/category pairs.
+    additions = json.loads((Path(__file__).parent / "src/append/annex-d-v51.json").read_text(encoding="utf-8"))
+    pairs = {(a["Tier1_Domain"], a["Tier2_Category"]) for a in additions}
+    for a in additions:
+        domain, label = a["Tier1_Domain"], a["Tier2_Category"]
+        check(domain in annex, f"Missing Annex D domain {domain}")
+        if label not in annex[domain]:
+            annex[domain].append(label)
+    return {cid: q for cid, q in questions.items() if (q["Tier_1"], q["Tier_2"]) not in pairs}
+
+
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     for flag in ("phase1", "phase2", "workbooks", "out"):
@@ -95,6 +107,7 @@ def main():
     put("reference/candidate-field-map.json", headers)
     annex = p1.json("reference/annex-d.json")
     questions = key_by(p1.csv("audit/taxonomy_questions.csv"), "Candidate_ID")
+    questions = expand_annex(annex, questions)
     put("reference/repository-reference-data.json", {
         "Taxonomy": [{"Tier1_Domain": d, "Tier2_Category": t} for d, terms in annex.items() for t in terms],
         "Taxonomy_Questions": [{"candidate_id": k, "Tier1_Domain": q["Tier_1"], "Tier2_Category": q["Tier_2"]}
@@ -198,8 +211,9 @@ def main():
         "| Finding | Actions |", "|---|---:|",
         *[f"| {s} | {timing[s]} |" for s in ("Yes", "No", "Date to confirm")], "",
         "The timing notes are in provenance/phase2/timing.json. A missing date assessment on a screened-out record is outside scope. The target-date status is independent of approval.", "",
-        "## Categories requiring a destination check", "",
-        "The following labels are absent from Annex D. They remain as written in the workbooks. Confirm the registered category or approve a taxonomy change before importing affected records.", "",
+        "## Annex D categories", "",
+        "The destination must register each domain and category before import. Apply migration 006 after 005 for the two v5.1 additions.", "",
+        "These source labels still need review." if questions else "All source category questions are resolved.", "",
         *[f"- {cid} · {q['Tier_2']}" for cid, q in questions.items()], "",
         "## Files", "",
         "Start with append-manifest.json for totals and identifiers. SHA256SUMS.json lists the size and digest of each other file. The country tables include 45 candidate fields and separate source metadata. Archives preserve source rows. The scripts/V51.md guide in the reviewer repository describes validation and testing.", "",

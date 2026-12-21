@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { Pool, type PoolClient } from 'pg';
 import { requireThat, sha, type AppendPackage } from './append/package.js';
 import { validateUpload } from './append/upload.js';
-import { applyAppend, inventory, preflight, verifyBatch } from './append/database.js';
+import { applyAppend, inventory, preflight, UnregisteredTaxonomy, verifyBatch } from './append/database.js';
+import { openSourceCategories } from './append/v51.js';
 import { archivePackage, installPdfAssets, verifyPdfAssets } from './append/assets.js';
 import { dateTemplate, processDates, type DatePlan, type Scope } from './append/target-dates.js';
 import { type Row } from './append/columns.js';
@@ -21,7 +22,7 @@ const reason = env.COMPACT_IMPORT_REASON || '';
 const operator = env.COMPACT_IMPORT_OPERATOR || '';
 const pdfRoot = fileURLToPath(new URL('../../.local/compact-imports/', import.meta.url));
 
-function describe(pkg: AppendPackage) {
+function describe(pkg: AppendPackage, connected = false) {
   const { candidate_baselines: rows, documents, candidate_evidence, evidence_rectangles } = pkg.data;
   const countries = documents
     .map((doc) => {
@@ -47,7 +48,7 @@ function describe(pkg: AppendPackage) {
     retained: pkg.manifest.expected_added_review_actions,
     links: candidate_evidence.length,
     highlights: evidence_rectangles.length,
-    categories: pkg.reference.Taxonomy_Questions.map((q: Row) => ({
+    categories: connected ? [] : openSourceCategories(pkg.reference.Taxonomy_Questions).map((q) => ({
       id: q.candidate_id,
       label: q.Tier2_Category,
     })),
@@ -77,7 +78,6 @@ async function checkTarget(client: PoolClient) {
 }
 
 async function compact(client: PoolClient, pkg: AppendPackage) {
-  const summary = describe(pkg);
   if (live)
     requireThat(
       pkg.manifest.countries.every((c: Row) => c.pdf_path === 'pdfs/' + c.country_code + '.pdf'),
@@ -91,6 +91,8 @@ async function compact(client: PoolClient, pkg: AppendPackage) {
     }
     return { before: apply ? await inventory(client, dataset) : undefined };
   });
+  // A successful preflight has verified every candidate against this dataset.
+  const summary = describe(pkg, true);
   if (plan.batch) return { ...summary, state: 'existing', batch: plan.batch };
   if (!apply) return { ...summary, state: 'ready' };
   requireThat(plan.before && env.PRIVATE_OBJECT_DIR, 'Private storage is required for an append');
@@ -211,7 +213,14 @@ async function run() {
       client.release();
     }
   } catch (e) {
-    if (pkg && !apply) return { ...describe(pkg), state: 'blocked', problem: failure(e) };
+    if (pkg && !apply) {
+      const summary = describe(pkg);
+      if (e instanceof UnregisteredTaxonomy) summary.categories = e.missing;
+      const problem = e instanceof UnregisteredTaxonomy && e.needsMigration006
+        ? 'The database needs migration 006 to register the new Annex D categories'
+        : failure(e);
+      return { ...summary, state: 'blocked', problem };
+    }
     throw e;
   } finally {
     await pool.end();
