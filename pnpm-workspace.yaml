@@ -27,7 +27,7 @@ catalog:
   tailwind-merge: ^3.3.1
   tailwindcss: ^4.1.14
   tsx: ^4.21.0
-  vite: ^7.3.7
+  vite: ^7.3.8
   wouter: ^3.3.5
   zod: ^4.6.7
 
@@ -59,7 +59,8 @@ overrides:
   '@expo/ngrok-bin>@expo/ngrok-bin-sunos-x64': '-'
   '@expo/ngrok-bin>@expo/ngrok-bin-win32-ia32': '-'
   '@expo/ngrok-bin>@expo/ngrok-bin-win32-x64': '-'
-  '@mapbox/node-pre-gyp>tar': ^7.5.22
+  '@google-cloud/storage>fast-xml-parser': ^5.12.1
+  '@mapbox/node-pre-gyp>tar': ^8.0.2
   '@tailwindcss/oxide>@tailwindcss/oxide-android-arm64': '-'
   '@tailwindcss/oxide>@tailwindcss/oxide-darwin-arm64': '-'
   '@tailwindcss/oxide>@tailwindcss/oxide-darwin-x64': '-'
@@ -99,7 +100,9 @@ overrides:
   esbuild>@esbuild/win32-arm64: '-'
   esbuild>@esbuild/win32-ia32: '-'
   esbuild>@esbuild/win32-x64: '-'
+  exceljs>unzipper: ^0.12.5
   exceljs>uuid: ^11.1.1
+  execa>cross-spawn: ^7.1.1
   express-rate-limit>ip-address: ^10.7.4
   express>body-parser: ^2.4.0
   express>proxy-addr: ^2.0.8
@@ -115,10 +118,12 @@ overrides:
   lightningcss>lightningcss-win32-arm64-msvc: '-'
   lightningcss>lightningcss-win32-x64-msvc: '-'
   # Older major lines have no fix; the glob patch adapts its private matcher API.
-  minimatch: ^11.0.1
+  minimatch: ^11.0.8
   orval>js-yaml: ^4.3.2
   pino-pretty>fast-copy: ^4.1.0
   postcss>nanoid: ^3.3.19
+  semver@6: ^6.3.2
+  semver@7: ^7.8.6
   rollup>@rollup/rollup-android-arm-eabi: '-'
   rollup>@rollup/rollup-android-arm64: '-'
   rollup>@rollup/rollup-darwin-arm64: '-'
