@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "compact:v51:dates": "node --import tsx ./src/compact-v51-dates.ts",
-    "compact:imports:test": "node --import tsx --test ../artifacts/api-server/src/routes/import-manager.test.ts ./src/append/upload.test.ts",
+    "compact:imports:test": "node --import tsx --test ../artifacts/api-server/src/routes/import-manager.test.ts ../artifacts/api-server/src/routes/import-manager.production.test.ts ./src/append/upload.test.ts",
     "compact:v51:test": "node --import tsx --test ./src/append/v51.test.ts",
     "hello": "tsx ./src/hello.ts",
     "compact:v5:append:validate": "tsx ./src/compact-v5-append.ts validate",

@@ -13,6 +13,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
 const api = '/api/compact-imports/';
+const production = import.meta.env.PROD;
+const environment = production ? 'production' : 'development';
+const confirmation = production ? 'IMPORT LIVE' : 'APPLY';
 type Access = {
   connected: boolean;
   dataset: string | null;
@@ -32,6 +35,7 @@ type Country = {
 };
 type Preview = {
   ticket?: string;
+  approvalId?: string;
   state: 'ready' | 'offline' | 'blocked' | 'existing' | 'unchanged';
   problem?: string;
 } & (
@@ -155,7 +159,7 @@ function PackageSummary({ data }: { data: Extract<Preview, { countries: Country[
             </p>
           ))}
           <p className="text-amber-800">
-            Each category must already exist in the development registry before import.
+            Each category must already exist in the destination registry before import.
           </p>
         </div>
       )}
@@ -178,21 +182,23 @@ function PackageSummary({ data }: { data: Extract<Preview, { countries: Country[
 function Results({ data, archive }: { data: Preview; archive: boolean }) {
   const status = {
     blocked: data.problem?.startsWith('Unregistered taxonomy for ')
-      ? 'The development registry is missing categories for ' +
+      ? 'The destination registry is missing categories for ' +
         data.problem.slice('Unregistered taxonomy for '.length) +
         '.'
-      : (data.problem || 'The development check failed.').replace(/([^.!?])$/, '$1.'),
-    existing: 'This batch is already in development. No rows will be added.',
+      : (data.problem || 'The database check failed.').replace(/([^.!?])$/, '$1.'),
+    existing: 'This batch is already in the dataset. No rows will be added.',
     offline:
-      'The files passed validation. Connect development to check for existing records and registered categories.',
+      'The files passed validation. Connect the dataset to check for existing records and registered categories.',
     unchanged: 'The submitted dates match the current records.',
     ready:
-      'Development checks passed.' +
+      'Database checks passed.' +
       (data.ticket
         ? ''
         : 'countries' in data && !archive
           ? ' Private storage is required before import.'
-          : ' This session is read-only.'),
+          : data.approvalId
+            ? ' This file needs production approval before it can be saved.'
+            : ' This session is read-only.'),
   };
   const { ticket: _private, ...report } = data;
   return (
@@ -209,6 +215,22 @@ function Results({ data, archive }: { data: Preview; archive: boolean }) {
       <p role="status" className={data.state === 'blocked' ? 'text-amber-900 font-medium' : 'text-slate-700'}>
         {status[data.state]} No changes saved.
       </p>
+      {production && data.approvalId && !data.ticket && (
+        <details className="rounded-md border bg-white p-3">
+          <summary className="font-medium cursor-pointer">Production approval for this file</summary>
+          <p className="my-2">
+            After checking the report and verifying a restorable backup, the deployment owner can set
+            COMPACT_PRODUCTION_APPROVAL to this value. Preview the same file again after publishing.
+          </p>
+          <Input
+            aria-label="Approval value for this file"
+            readOnly
+            onFocus={(e) => e.currentTarget.select()}
+            className="font-mono text-xs"
+            value={'backup-verified-' + data.approvalId}
+          />
+        </details>
+      )}
       {'countries' in data ? (
         <PackageSummary data={data} />
       ) : (
@@ -237,7 +259,15 @@ function Results({ data, archive }: { data: Preview; archive: boolean }) {
   );
 }
 
-function Manager({ onApplied, setApplying }: { onApplied: () => void; setApplying: (b: boolean) => void }) {
+function Manager({
+  token,
+  onApplied,
+  setApplying,
+}: {
+  token?: string;
+  onApplied: () => void;
+  setApplying: (b: boolean) => void;
+}) {
   const [key, setKey] = useState('');
   const [access, setAccess] = useState<Access>();
   const [tab, setTab] = useState('compact');
@@ -253,6 +283,31 @@ function Manager({ onApplied, setApplying }: { onApplied: () => void; setApplyin
   const [events, setEvents] = useState<Event[]>([]);
   const [recent, setRecent] = useState<Event[]>([]);
   const zip = tab === 'compact';
+
+  // The production session is the one already issued by the reviewer picker.
+  useEffect(() => {
+    if (!production || !token) return;
+    const controller = new AbortController();
+    fetch(api + 'access', {
+      headers: { Authorization: 'Bearer ' + token },
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (r) => {
+        if (!r.ok)
+          throw Error(
+            r.status === 401 || r.status === 403
+              ? 'Select Billy again to refresh your reviewer session.'
+              : 'Unable to check the live workspace.',
+          );
+        const data = await r.json();
+        if (!controller.signal.aborted) setAccess(data);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(e.message);
+      });
+    return () => controller.abort();
+  }, [token]);
 
   function clearReport() {
     setPreview(undefined);
@@ -272,10 +327,10 @@ function Manager({ onApplied, setApplying }: { onApplied: () => void; setApplyin
       : action === 'template'
         ? 'template' + filters
         : action;
-    const auth: Record<string, string> = { Authorization: 'Bearer ' + key.trim() };
+    const auth: Record<string, string> = { Authorization: 'Bearer ' + (production ? token : key.trim()) };
     if (upload) auth['Content-Type'] = 'application/octet-stream';
     if (action === 'apply') {
-      if (!preview?.ticket || confirm !== 'APPLY' || !reason.trim()) return;
+      if (!preview?.ticket || confirm !== confirmation || !reason.trim()) return;
       auth['X-Compact-Preview'] = preview.ticket;
       auth['X-Compact-Reason'] = encodeURIComponent(reason.trim());
       auth['X-Compact-Confirm'] = confirm;
@@ -291,7 +346,7 @@ function Manager({ onApplied, setApplying }: { onApplied: () => void; setApplyin
         body: upload ? file : undefined,
       });
       const result = await response.json().catch(() => null);
-      if (!response.ok || !result) throw Error(result?.error || 'The development service is unavailable.');
+      if (!response.ok || !result) throw Error(result?.error || 'The import service is unavailable.');
       if (action === 'access') setAccess(result);
       if (action === 'history') setEvents(result.history);
       if (action === 'template') {
@@ -312,7 +367,7 @@ function Manager({ onApplied, setApplying }: { onApplied: () => void; setApplyin
       }
       if (action === 'apply') {
         const updated = result.state === 'updated' || result.state === 'appended';
-        setMessage((updated ? 'Saved in development' : 'Already applied') + ' · ' + result.batch);
+        setMessage((updated ? 'Saved in ' + environment : 'Already applied') + ' · ' + result.batch);
         if (updated) onApplied();
       }
     } catch (e) {
@@ -329,6 +384,12 @@ function Manager({ onApplied, setApplying }: { onApplied: () => void; setApplyin
     }
   }
 
+  if (production && !access)
+    return (
+      <p className="text-sm" role={error ? 'alert' : 'status'}>
+        {error || 'Checking the live workspace…'}
+      </p>
+    );
   if (!access)
     return (
       <form
@@ -392,7 +453,14 @@ function Manager({ onApplied, setApplying }: { onApplied: () => void; setApplyin
           </TabsList>
         </Tabs>
         <span className="text-muted-foreground break-all">
-          {access.dataset || 'File checks only'} · {access.writes ? access.operator : 'Read-only'}
+          {access.dataset || 'File checks only'} ·{' '}
+          {production
+            ? preview?.ticket
+              ? 'Approved file'
+              : 'Preview'
+            : access.writes
+              ? access.operator
+              : 'Read-only'}
         </span>
       </div>
       {tab === 'history' ? (
@@ -401,7 +469,7 @@ function Manager({ onApplied, setApplying }: { onApplied: () => void; setApplyin
             <History size={15} />
             <h3 className="font-medium">Previews in this window and recent saved batches</h3>
           </div>
-          {!access.connected && <p>Connect development to see saved batches.</p>}
+          {!access.connected && <p>Connect the dataset to see saved batches.</p>}
           {!pending && !error && !events.length && !recent.length && <p>No checks or imports to display.</p>}
           {[...recent, ...events].map((row, i) => (
             <article key={i} className="border-b pb-2 break-words">
@@ -478,7 +546,7 @@ function Manager({ onApplied, setApplying }: { onApplied: () => void; setApplyin
                   </p>
                 </>
               ) : (
-                <p>Connect the development dataset to download or check a date template.</p>
+                <p>Connect the dataset to download or check a date template.</p>
               )}
             </div>
           )}
@@ -536,22 +604,25 @@ function Manager({ onApplied, setApplying }: { onApplied: () => void; setApplyin
           {preview && <Results data={preview} archive={access.archive} />}
           {preview?.ticket && (
             <section className="border-t pt-3 space-y-2">
-              <p className="font-semibold">Confirm changes to {access.dataset} · Development only</p>
+              <p className="font-semibold">
+                Confirm changes to {access.dataset} ·{' '}
+                {production ? 'Live production data' : 'Development only'}
+              </p>
               <label className="block">
                 Reason for change
                 <Input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
               </label>
               <div className="flex items-end gap-2 flex-wrap">
                 <label>
-                  Type APPLY to confirm
+                  Type {confirmation} to confirm
                   <Input className="w-36" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
                 </label>
                 <Button
                   size="sm"
-                  disabled={!!pending || confirm !== 'APPLY' || !reason.trim()}
+                  disabled={!!pending || confirm !== confirmation || !reason.trim()}
                   onClick={() => run('apply')}
                 >
-                  {zip ? 'Append to development' : 'Update dates in development'}
+                  {(zip ? 'Append to ' : 'Update dates in ') + environment}
                 </Button>
               </div>
             </section>
@@ -563,7 +634,7 @@ function Manager({ onApplied, setApplying }: { onApplied: () => void; setApplyin
           {pending === 'preview'
             ? 'Checking the file and its contents…'
             : pending === 'apply'
-              ? 'Saving in development…'
+              ? 'Saving in ' + environment + '…'
               : 'Loading…'}
         </p>
       )}
@@ -581,11 +652,12 @@ function Manager({ onApplied, setApplying }: { onApplied: () => void; setApplyin
   );
 }
 
-export default function ImportManager({ onApplied }: { onApplied: () => void }) {
-  const [available, setAvailable] = useState(false);
+export default function ImportManager({ token, onApplied }: { token?: string; onApplied: () => void }) {
+  const [available, setAvailable] = useState(production && !!token);
   const [open, setOpen] = useState(false);
   const [applying, setApplying] = useState(false);
   useEffect(() => {
+    if (production) return;
     fetch(api + 'status', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((s) => setAvailable(s?.available === true))
@@ -607,10 +679,15 @@ export default function ImportManager({ onApplied }: { onApplied: () => void }) 
         <DialogHeader>
           <DialogTitle>Import Manager</DialogTitle>
           <DialogDescription className="text-xs">
-            Development workspace · Previewing a file leaves the database unchanged.
+            {production ? (
+              <strong className="text-amber-800">Production · Billy</strong>
+            ) : (
+              'Development workspace'
+            )}{' '}
+            · Previewing a file leaves the database unchanged.
           </DialogDescription>
         </DialogHeader>
-        {open && <Manager onApplied={onApplied} setApplying={setApplying} />}
+        {open && <Manager token={token} onApplied={onApplied} setApplying={setApplying} />}
       </DialogContent>
     </Dialog>
   );

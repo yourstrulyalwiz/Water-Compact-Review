@@ -871,7 +871,30 @@ router.get("/documents/:documentId/pdf", async (req: any, res): Promise<void> =>
     return;
   }
   try {
-    const bytes = await readPdfAsset(asset, String(doc.sha256 ?? ""));
+    const bytes = await readPdfAsset(asset, String(doc.sha256 ?? "")).catch(async (error) => {
+      // Deployment files are ephemeral. Only fall back for a missing asset
+      // with verified ownership in an activated private archive.
+      if (process.env.NODE_ENV !== "production" || process.env.REPLIT_DEPLOYMENT !== "1" ||
+          !process.env.PRIVATE_OBJECT_DIR || !String(error.message).includes("unavailable")) throw error;
+      const { rows } = await pool.query(`
+        SELECT b.package_sha256, d.country_code
+          FROM compact_v5.documents d
+          JOIN compact_v5.import_files f ON f.dataset_id=d.dataset_id AND f.sha256=d.sha256
+          JOIN compact_v5.import_batches b ON b.dataset_id=d.dataset_id AND b.batch_id=f.batch_id
+         WHERE d.dataset_id=$1 AND d.document_id=$2 AND d.sha256=$3 AND b.status='activated'
+           AND b.diagnostics #>> '{archive,package_sha256}'=b.package_sha256
+           AND f.source_path='append/'||b.batch_key||'/pdfs/'||d.country_code||'.pdf'
+         LIMIT 1`, [id, param(req.params.documentId), doc.sha256]);
+      if (!rows[0]) throw error;
+      try {
+        const store = new URL(import.meta.url.endsWith(".mjs") ?
+          "../../../scripts/dist/compact-store.mjs" : "../../../../scripts/dist/compact-store.mjs", import.meta.url);
+        const { archivedPdf } = await import(store.href);
+        return await archivedPdf(rows[0].package_sha256, rows[0].country_code, doc.sha256) as Buffer;
+      } catch {
+        throw new Error("Unable to verify the archived PDF");
+      }
+    });
     const actualHash = createHash("sha256").update(bytes).digest("hex");
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `inline; filename="${path.basename(asset)}"`);

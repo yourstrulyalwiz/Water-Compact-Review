@@ -1,10 +1,10 @@
-// Development-only worker. The API owns the temporary directory and removes
+// The API starts an isolated worker for each upload. The API owns the temporary directory and removes
 // it on completion, including after a worker timeout. No default DB connection.
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { Pool, type PoolClient } from 'pg';
-import { requireThat, type AppendPackage } from './append/package.js';
+import { requireThat, sha, type AppendPackage } from './append/package.js';
 import { validateUpload } from './append/upload.js';
 import { applyAppend, inventory, preflight, verifyBatch } from './append/database.js';
 import { archivePackage, installPdfAssets, verifyPdfAssets } from './append/assets.js';
@@ -13,7 +13,8 @@ import { type Row } from './append/columns.js';
 
 const env = process.env;
 const dataset = env.COMPACT_IMPORT_DATASET || '';
-const url = env.COMPACT_V51_DEVELOPMENT_URL;
+const live = env.NODE_ENV === 'production' && env.REPLIT_DEPLOYMENT === '1';
+const url = live ? env.DATABASE_URL : env.COMPACT_V51_DEVELOPMENT_URL;
 const [operation, folder, scope, country] = process.argv.slice(2);
 const apply = operation?.startsWith('apply-');
 const reason = env.COMPACT_IMPORT_REASON || '';
@@ -69,14 +70,19 @@ async function checkTarget(client: PoolClient) {
   const { rows } = await client.query('SELECT current_database() AS db, to_regclass($1) AS dates', [
     'compact_v5.current_target_dates',
   ]);
-  requireThat(rows[0].db === env.COMPACT_IMPORT_DATABASE, 'Development database name differs');
-  requireThat(rows[0].dates, 'Development needs migration 005 before connected checks');
+  requireThat(rows[0].db === env.COMPACT_IMPORT_DATABASE, 'The database name differs');
+  requireThat(rows[0].dates, 'The database needs migration 005 before connected checks');
   const state = await client.query('SELECT active_dataset_id FROM compact_v5.dataset_state WHERE singleton');
-  requireThat(state.rows[0]?.active_dataset_id === dataset, 'The active development dataset differs');
+  requireThat(state.rows[0]?.active_dataset_id === dataset, 'The active dataset differs');
 }
 
 async function compact(client: PoolClient, pkg: AppendPackage) {
   const summary = describe(pkg);
+  if (live)
+    requireThat(
+      pkg.manifest.countries.every((c: Row) => c.pdf_path === 'pdfs/' + c.country_code + '.pdf'),
+      'Unexpected production PDF path',
+    );
   const plan = await snapshot(client, async () => {
     const result = await preflight(client, pkg, dataset);
     if (result.existing) {
@@ -91,9 +97,16 @@ async function compact(client: PoolClient, pkg: AppendPackage) {
   // Reuse the operator's private provenance archive. Development PDFs live
   // outside the source bundle so publishing an app never deploys them.
   const receipt = await archivePackage(pkg);
-  await installPdfAssets(pkg, pdfRoot);
-  await verifyPdfAssets(pkg, pdfRoot);
-  const result = await applyAppend(client, pkg, dataset, plan.before, { ...receipt, operator, reason });
+  if (!live) {
+    await installPdfAssets(pkg, pdfRoot);
+    await verifyPdfAssets(pkg, pdfRoot);
+  }
+  const result = await applyAppend(client, pkg, dataset, plan.before, {
+    ...receipt,
+    operator,
+    reason,
+    ...(live && { approval_id: env.COMPACT_APPROVAL_ID }),
+  });
   return { state: result.result, batch: result.batch_id };
 }
 
@@ -134,7 +147,8 @@ async function history(client: PoolClient) {
     ) recent ORDER BY at_time DESC LIMIT 50`,
     [dataset],
   );
-  return { history: result.rows };
+  // Never expose private operator notes via a self-selected name.
+  return { history: live ? result.rows.map(({ operator, reason, ...event }) => event) : result.rows };
 }
 
 function failure(error: any) {
@@ -142,7 +156,7 @@ function failure(error: any) {
   if (error?.code && error.code !== 'ERR_ASSERTION')
     return error.code === 'ENOENT'
       ? 'A required file is missing.'
-      : 'The development database or private storage check failed. Verify the connection and configuration.';
+      : 'The database or private storage check failed. Verify the connection and configuration.';
   if (error instanceof SyntaxError || error instanceof TypeError || error instanceof RangeError)
     return 'A file has an invalid structure. Check the package or download a fresh date template.';
   const message = String(error?.message || '');
@@ -155,26 +169,33 @@ function failure(error: any) {
 }
 
 async function run() {
-  requireThat(
+  const dev =
     env.NODE_ENV === 'development' &&
-      !env.REPLIT_DEPLOYMENT &&
-      env.COMPACT_APPEND_TARGET_ENV !== 'production',
-    'Development only',
-  );
-  requireThat(
-    !apply || (env.COMPACT_IMPORT_WRITES === 'development' && operator && reason && url),
-    'Development writes are disabled',
-  );
+    !env.REPLIT_DEPLOYMENT &&
+    env.COMPACT_APPEND_TARGET_ENV !== 'production';
+  requireThat(dev || live, 'Unknown import environment');
+  if (apply) {
+    requireThat(
+      env.COMPACT_IMPORT_WRITES === (live ? 'production' : 'development') && operator && reason && url,
+      'Writes are disabled',
+    );
+    if (live)
+      requireThat(
+        /^[a-f0-9]{64}$/.test(env.COMPACT_APPROVAL_ID ?? '') &&
+          env.COMPACT_APPROVED_DIGEST === sha(await readFile(path.join(folder!, 'upload'))),
+        'The submitted file differs from the approved file',
+      );
+  }
   const pkg = operation?.endsWith('-compact') ? await validateUpload(folder!) : null;
   if (pkg && !url && !apply) return { ...describe(pkg), state: 'offline' };
-  requireThat(url && dataset && env.COMPACT_IMPORT_DATABASE, 'Connect a development database first');
+  requireThat(url && dataset && env.COMPACT_IMPORT_DATABASE, 'Connect a dataset first');
   const pool = new Pool({
     connectionString: url,
     max: 1,
     connectionTimeoutMillis: 8000,
     statement_timeout: 60000,
     lock_timeout: 5000,
-    application_name: 'compact-development-imports',
+    application_name: live ? 'compact-production-imports' : 'compact-development-imports',
   });
   try {
     const client = await pool.connect();

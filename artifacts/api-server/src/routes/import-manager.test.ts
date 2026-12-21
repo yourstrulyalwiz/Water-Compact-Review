@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import express from 'express';
 import router from './import-manager.js';
 
-test('imports are development-only, independent of reviewer identity and read-only by default', async (t) => {
+test('the development key is isolated from deployment and defaults to read-only', async (t) => {
   const server = express().use('/imports', router).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();

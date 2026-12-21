@@ -17,7 +17,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
-const ImportManager = import.meta.env.DEV ? lazy(() => import('@/components/ImportManager')) : null;
+const ImportManager = lazy(() => import('@/components/ImportManager'));
 const STREAMS = ['High-confidence Reform Action', 'Needs Human Review', 'High-confidence Non-reform'];
 const GLOBAL_DECISIONS = ['Approve', 'Revise', 'Reject', 'Consolidate', 'Needs Discussion'];
 const REGIONAL_DECISIONS = ['Confirm', 'Confirm with Revision', 'Disagree', 'Needs Discussion', 'Pending'];
@@ -342,7 +342,12 @@ export default function Workspace() {
       <div className="flex items-center gap-3 flex-none"><FileSignature className="w-5 h-5 text-primary" /><h1 className="font-semibold text-sm">Water Compact Review</h1><Badge variant="secondary" className="text-[10px] uppercase font-mono px-1.5 py-0">{datasetId ? 'v5 · Review workspace' : loading ? 'Loading dataset' : 'Legacy · read-only'}</Badge></div>
       <div className="text-xs text-muted-foreground font-mono hidden md:block">{allCandidates.length ? `${stats?.total_candidates ?? allCandidates.length} candidates · ${stats?.total_evidence ?? stats?.total_anchors ?? '—'} evidence passages · ${stats?.total_documents ?? '—'} documents` : 'Loading dataset…'}</div>
       <div className="flex items-center gap-3">
-        {ImportManager && <Suspense fallback={null}><ImportManager onApplied={() => setImportRevision(n => n + 1)} /></Suspense>}
+        {(import.meta.env.DEV || (reviewer?.display_name === 'Billy' && !!reviewer.token)) && (
+          <Suspense fallback={null}>
+            <ImportManager key={reviewer?.reviewer_id} token={import.meta.env.PROD ? reviewer?.token : undefined}
+              onApplied={() => setImportRevision(n => n + 1)} />
+          </Suspense>
+        )}
         <div className="relative group"><button className="flex items-center gap-1.5 text-xs border rounded-md px-2.5 py-1.5 hover:bg-muted"><Download className="w-3.5 h-3.5" />Exports</button><div className="hidden group-hover:block focus-within:block absolute right-0 top-full z-50 bg-card border rounded-md shadow-lg p-1 min-w-48">{exportItems.map(([label, url]) => <button key={url} onClick={() => exportData(url)} className="block w-full text-left text-xs px-3 py-2 rounded hover:bg-muted">{label}</button>)}</div></div>
         {reviewer ? <div className="flex items-center gap-1.5 text-xs border rounded-full px-2.5 py-1 bg-slate-50"><User className="w-3.5 h-3.5 text-slate-500" /><span className="font-medium max-w-[100px] truncate">{reviewer.display_name}</span><button onClick={() => { logout(); setShowReviewerModal(true); }} className="text-slate-400 hover:text-slate-600 ml-1 text-[10px] underline">Switch</button></div> : <button onClick={() => setShowReviewerModal(true)} className="text-xs text-primary hover:underline font-medium">Select reviewer name</button>}
       </div>

@@ -1,20 +1,8 @@
-import { Storage } from '@google-cloud/storage';
+import { storage } from './compact-store.js';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { requireThat, sha, safeFile, type AppendPackage } from './package.js';
 
-function storage() {
-  const privateDir = process.env.PRIVATE_OBJECT_DIR;
-  requireThat(privateDir && privateDir.startsWith('/'), 'Private App Storage is not configured');
-  const [bucket, ...prefix] = privateDir.slice(1).split('/');
-  const client = new Storage({ credentials: {
-    audience: 'replit', subject_token_type: 'access_token', type: 'external_account',
-    token_url: 'http://127.0.0.1:1106/token',
-    credential_source: { url: 'http://127.0.0.1:1106/credential', format: { type: 'json', subject_token_field_name: 'access_token' } },
-    universe_domain: 'googleapis.com',
-  }, projectId: '' });
-  return { bucket: client.bucket(bucket!), prefix: `${prefix.join('/')}/compact-append` };
-}
 /** Private provenance archive, separate from the existing authenticated PDF route. */
 export async function archivePackage(pkg: AppendPackage) {
   const { bucket, prefix } = storage();

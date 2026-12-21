@@ -119,6 +119,16 @@ globalThis.__dirname = __bannerPath.dirname(globalThis.__filename);
     },
   });
 
+  // Run uploads outside the web process. Keep npm dependencies (including
+  // PDF.js's worker) next to their owning scripts workspace in production.
+  const scripts = path.resolve(artifactDir, '../../scripts');
+  await esbuild({
+    absWorkingDir: scripts,
+    entryPoints: ['src/import-manager.ts', 'src/append/compact-store.ts'],
+    outdir: 'dist', entryNames: '[name]', outExtension: { '.js': '.mjs' },
+    bundle: true, packages: 'external', platform: 'node', format: 'esm', target: 'node20',
+  });
+
   // Copy source PDFs into dist/documents/ so the route can find them in both
   // dev (dist/ is rebuilt before start) and production (source_package/ is not
   // deployed, but dist/ is).

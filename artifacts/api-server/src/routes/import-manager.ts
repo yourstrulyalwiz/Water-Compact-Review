@@ -8,6 +8,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import {
+  liveApproval,
+  liveTicket,
+  matchesLiveTicket,
+  productionTarget,
+  type ProductionTarget,
+} from '../lib/production-imports.js';
+
 const router: IRouter = Router();
 const execute = promisify(execFile);
 const scripts = fileURLToPath(
@@ -19,7 +27,10 @@ const previews = new Map<string, { binding: string; expires: number }>();
 let running = false;
 const commands = ['preview-compact', 'apply-compact', 'preview-dates', 'apply-dates', 'template', 'history'];
 
-// Reviewer names are self-selected. They never authorize this router.
+// Development and deployment use separate access and write policies.
+function production() {
+  return env.NODE_ENV === 'production' && env.REPLIT_DEPLOYMENT === '1';
+}
 function enabled() {
   return (
     env.NODE_ENV === 'development' &&
@@ -63,7 +74,7 @@ function settings() {
 
 router.use((_req, res, next) => {
   res.set('Cache-Control', 'no-store');
-  if (!enabled()) {
+  if (!production() && !enabled()) {
     res.sendStatus(404);
     return;
   }
@@ -83,8 +94,22 @@ router.use(
     message: { error: 'Too many failed attempts. Retry in a minute.' },
   }),
 );
-router.use((req, res, next) => {
+router.use(async (req, res, next) => {
   const header = req.get('Authorization') || '';
+  if (production()) {
+    try {
+      const target = await productionTarget(header);
+      if (!target) {
+        res.status(403).json({ error: 'Select Billy to open Imports.' });
+        return;
+      }
+      res.locals.target = target;
+      next();
+    } catch {
+      res.status(503).json({ error: 'Unable to check the active reviewer and dataset.' });
+    }
+    return;
+  }
   if (!timingSafeEqual(hash(header), hash('Bearer ' + env.COMPACT_IMPORT_ADMIN_KEY))) {
     res.status(401).json({ error: 'Enter a valid administrator key.' });
     return;
@@ -93,7 +118,18 @@ router.use((req, res, next) => {
 });
 
 router.get('/access', (_req, res) => {
-  res.json(settings());
+  const target: ProductionTarget | undefined = res.locals.target;
+  res.json(
+    target
+      ? {
+          connected: !!target.dataset,
+          dataset: target.dataset,
+          writes: false,
+          archive: !!env.PRIVATE_OBJECT_DIR,
+          operator: null,
+        }
+      : settings(),
+  );
 });
 
 router.post(
@@ -132,7 +168,16 @@ router.post(
   },
   async (req, res): Promise<void> => {
     const op = String(req.params.operation);
-    const config = settings();
+    const target: ProductionTarget | undefined = res.locals.target;
+    const config = target
+      ? {
+          connected: !!target.dataset,
+          dataset: target.dataset,
+          writes: false,
+          archive: !!env.PRIVATE_OBJECT_DIR,
+          operator: 'Billy (reviewer selection)',
+        }
+      : settings();
     const apply = op.startsWith('apply-');
     const compact = op.endsWith('-compact');
     const scope = String(req.query.scope ?? 'finalized');
@@ -142,9 +187,7 @@ router.post(
       return;
     }
     if (op !== 'preview-compact' && !config.connected) {
-      res
-        .status(409)
-        .json({ error: 'A matching development database and dataset must be configured first.' });
+      res.status(409).json({ error: 'An active dataset and matching database are required.' });
       return;
     }
     if (running) {
@@ -156,13 +199,16 @@ router.post(
       res.status(400).json({ error: 'The file is empty.' });
       return;
     }
-    const writable = config.writes && (!compact || config.archive);
+    const digest = hash(bytes).toString('hex');
+    const live = target && liveApproval(target, compact ? 'compact' : 'dates', scope, country, digest);
+    const writable = (live ? live.enabled : config.writes) && (!compact || config.archive);
+    const session = req.get('Authorization') || '';
     const binding = hash(
       JSON.stringify([
         compact,
         scope,
         country,
-        hash(bytes).toString('hex'),
+        digest,
         config,
         env.COMPACT_V51_DEVELOPMENT_URL,
         env.PRIVATE_OBJECT_DIR,
@@ -173,7 +219,7 @@ router.post(
     let reason = '';
     if (apply) {
       if (!writable) {
-        res.status(403).json({ error: 'Development writes are disabled.' });
+        res.status(403).json({ error: 'This file is not approved for import.' });
         return;
       }
       const ticket = req.get('X-Compact-Preview') || '';
@@ -183,15 +229,15 @@ router.post(
         /* rejected below */
       }
       if (
-        previews.get(ticket)?.binding !== binding ||
-        req.get('X-Compact-Confirm') !== 'APPLY' ||
+        (live
+          ? !matchesLiveTicket(ticket, live.approvalId, session)
+          : previews.get(ticket)?.binding !== binding) ||
+        req.get('X-Compact-Confirm') !== (live ? 'IMPORT LIVE' : 'APPLY') ||
         !reason ||
         reason.length > 500 ||
         /[\x00-\x1F]/.test(reason)
       ) {
-        res
-          .status(409)
-          .json({ error: 'Preview the same file again, give a reason and confirm the development change.' });
+        res.status(409).json({ error: 'Preview the same file again, give a reason and confirm the change.' });
         return;
       }
       previews.delete(ticket);
@@ -204,22 +250,32 @@ router.post(
       if (bytes.length) await writeFile(path.join(folder, 'upload'), bytes, { flag: 'wx', mode: 0o600 });
       ({ stdout } = await execute(
         process.execPath,
-        ['--max-old-space-size=1024', '--import', 'tsx', 'src/import-manager.ts', op, folder, scope, country],
+        [
+          '--max-old-space-size=1024',
+          ...(target ? ['dist/import-manager.mjs'] : ['--import', 'tsx', 'src/import-manager.ts']),
+          op,
+          folder,
+          scope,
+          country,
+        ],
         {
           cwd: scripts,
           timeout: apply ? 300000 : 120000,
           maxBuffer: 12 * 1024 * 1024,
           env: {
-            NODE_ENV: 'development',
+            NODE_ENV: target ? 'production' : 'development',
             PATH: env.PATH,
             NODE_EXTRA_CA_CERTS: env.NODE_EXTRA_CA_CERTS,
             ...(config.connected && {
-              COMPACT_V51_DEVELOPMENT_URL: env.COMPACT_V51_DEVELOPMENT_URL,
-              COMPACT_IMPORT_DATABASE: env.COMPACT_IMPORT_DATABASE,
+              ...(target
+                ? { REPLIT_DEPLOYMENT: '1', DATABASE_URL: env.DATABASE_URL }
+                : { COMPACT_V51_DEVELOPMENT_URL: env.COMPACT_V51_DEVELOPMENT_URL }),
+              COMPACT_IMPORT_DATABASE: target?.db ?? env.COMPACT_IMPORT_DATABASE,
               COMPACT_IMPORT_DATASET: config.dataset!,
             }),
             ...(apply && {
-              COMPACT_IMPORT_WRITES: 'development',
+              COMPACT_IMPORT_WRITES: target ? 'production' : 'development',
+              ...(live && { COMPACT_APPROVED_DIGEST: digest, COMPACT_APPROVAL_ID: live.approvalId }),
               COMPACT_IMPORT_OPERATOR: config.operator!,
               COMPACT_IMPORT_REASON: reason,
               PRIVATE_OBJECT_DIR: compact ? env.PRIVATE_OBJECT_DIR : undefined,
@@ -241,20 +297,21 @@ router.post(
         res.status(422).json({ error: result.error });
         return;
       }
-      if (!apply && writable && result.state === 'ready') {
+      if (!apply && live && result.state === 'ready') {
+        result.approvalId = live.approvalId;
+        if (writable) result.ticket = liveTicket(live.approvalId, session);
+      } else if (!apply && writable && result.state === 'ready') {
         result.ticket = randomUUID();
         if (previews.size >= 20) previews.delete(previews.keys().next().value!);
         previews.set(result.ticket, { binding, expires: Date.now() + 15 * 60_000 });
       }
       res.json(result);
     } catch {
-      res
-        .status(500)
-        .json({
-          error: apply
-            ? 'The result is uncertain. Check import history and preview again before retrying.'
-            : 'The import check could not finish. Check the development worker and file size.',
-        });
+      res.status(500).json({
+        error: apply
+          ? 'The result is uncertain. Check import history and preview again before retrying.'
+          : 'The import check could not finish. Check the upload service and file size.',
+      });
     }
   },
 );
