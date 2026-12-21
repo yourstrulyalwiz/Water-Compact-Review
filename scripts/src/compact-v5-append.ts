@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { V51_FORMAT } from './append/columns.js';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +27,10 @@ async function main() {
   }
   requireThat(['validate', 'plan', 'apply', 'verify', 'prepare'].includes(command || ''), 'Use validate, plan, prepare, apply, verify, or restore');
   const pkg = await validatePackage(getArg(args, '--manifest'));
-  const base = { package_sha256: pkg.fingerprint, batch_key: pkg.manifest.batch_key, additions: pkg.manifest.expected_table_deltas };
+  const base = { package_sha256: pkg.fingerprint, batch_key: pkg.manifest.batch_key, additions: pkg.manifest.expected_table_deltas,
+    ...(pkg.manifest.package_format === V51_FORMAT ? { timing: pkg.manifest.timing_counts,
+      taxonomy_review: pkg.reference.Taxonomy_Questions.map((q: {candidate_id: string}) => q.candidate_id),
+      destination_check_required: true } : {}) };
   if (command === 'validate') return { ...base, result: 'valid', files_checked: pkg.files.length };
   if (command === 'prepare') {
     const archive = await archivePackage(pkg);

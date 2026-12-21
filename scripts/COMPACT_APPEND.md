@@ -1,5 +1,7 @@
 # Safe compact appends
 
+For the 45-field v5.1 handoff, isolated rehearsal and accepted-action date updates, see [V51.md](V51.md).
+
 These tools append data to the **existing active dataset**. They do not activate
 datasets, change existing rows, create human reviews, or run schema migrations.
 Never replace production with development data.

@@ -25,6 +25,8 @@ import type {
   Document,
   EvidenceCorrectionInput,
   ExportDecisionsCsvParams,
+  ExportFinalApprovedCsvParams,
+  ExportMasterCsvParams,
   FinalizationInput,
   HealthStatus,
   JsonRecord,
@@ -1752,21 +1754,28 @@ export const useSubmitEvidenceCorrection = <TError = ErrorType<void>,
       return useMutation(getSubmitEvidenceCorrectionMutationOptions(options));
     }
 
-export const getExportMasterCsvUrl = () => {
+export const getExportMasterCsvUrl = (params?: ExportMasterCsvParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/export/master.csv`
+  return stringifiedParams.length > 0 ? `/api/export/master.csv?${stringifiedParams}` : `/api/export/master.csv`
 }
 
 /**
  * Includes Christina, Billy, Juliana, Patricia and Tanvi decision, comment and reviewed_at columns. Only latest Global opinions on the exported assessment revision enter the informational agreement snapshot.
  * @summary Export active dataset and current assessment with each named reviewer's latest decision, comments, and consensus snapshot
  */
-export const exportMasterCsv = async ( options?: Parameters<typeof customFetch>[1]): Promise<string> => {
+export const exportMasterCsv = async (params?: ExportMasterCsvParams, options?: Parameters<typeof customFetch>[1]): Promise<string> => {
 
-  return customFetch<string>(getExportMasterCsvUrl(),
+  return customFetch<string>(getExportMasterCsvUrl(params),
   {
     ...options,
     method: 'GET'
@@ -1779,23 +1788,23 @@ export const exportMasterCsv = async ( options?: Parameters<typeof customFetch>[
 
 
 
-export const getExportMasterCsvQueryKey = () => {
+export const getExportMasterCsvQueryKey = (params?: ExportMasterCsvParams,) => {
     return [
-    `/api/export/master.csv`
+    `/api/export/master.csv`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getExportMasterCsvQueryOptions = <TData = Awaited<ReturnType<typeof exportMasterCsv>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof exportMasterCsv>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getExportMasterCsvQueryOptions = <TData = Awaited<ReturnType<typeof exportMasterCsv>>, TError = ErrorType<void>>(params?: ExportMasterCsvParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof exportMasterCsv>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getExportMasterCsvQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getExportMasterCsvQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof exportMasterCsv>>> = ({ signal }) => exportMasterCsv({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof exportMasterCsv>>> = ({ signal }) => exportMasterCsv(params, { signal, ...requestOptions });
 
 
 
@@ -1805,19 +1814,19 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ExportMasterCsvQueryResult = NonNullable<Awaited<ReturnType<typeof exportMasterCsv>>>
-export type ExportMasterCsvQueryError = ErrorType<unknown>
+export type ExportMasterCsvQueryError = ErrorType<void>
 
 
 /**
  * @summary Export active dataset and current assessment with each named reviewer's latest decision, comments, and consensus snapshot
  */
 
-export function useExportMasterCsv<TData = Awaited<ReturnType<typeof exportMasterCsv>>, TError = ErrorType<unknown>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof exportMasterCsv>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export function useExportMasterCsv<TData = Awaited<ReturnType<typeof exportMasterCsv>>, TError = ErrorType<void>>(
+ params?: ExportMasterCsvParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof exportMasterCsv>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
-  const queryOptions = getExportMasterCsvQueryOptions(options)
+  const queryOptions = getExportMasterCsvQueryOptions(params,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 
@@ -1830,21 +1839,28 @@ export function useExportMasterCsv<TData = Awaited<ReturnType<typeof exportMaste
 
 
 
-export const getExportFinalApprovedCsvUrl = () => {
+export const getExportFinalApprovedCsvUrl = (params?: ExportFinalApprovedCsvParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/export/final-approved.csv`
+  return stringifiedParams.length > 0 ? `/api/export/final-approved.csv?${stringifiedParams}` : `/api/export/final-approved.csv`
 }
 
 /**
  * Includes the same individual reviewer result and informational agreement columns as the master export, including Tanvi. Reviewer agreement does not change the server-side final-count gate.
  * @summary Export only rows passing the server-side final-count gate
  */
-export const exportFinalApprovedCsv = async ( options?: Parameters<typeof customFetch>[1]): Promise<string> => {
+export const exportFinalApprovedCsv = async (params?: ExportFinalApprovedCsvParams, options?: Parameters<typeof customFetch>[1]): Promise<string> => {
 
-  return customFetch<string>(getExportFinalApprovedCsvUrl(),
+  return customFetch<string>(getExportFinalApprovedCsvUrl(params),
   {
     ...options,
     method: 'GET'
@@ -1857,23 +1873,23 @@ export const exportFinalApprovedCsv = async ( options?: Parameters<typeof custom
 
 
 
-export const getExportFinalApprovedCsvQueryKey = () => {
+export const getExportFinalApprovedCsvQueryKey = (params?: ExportFinalApprovedCsvParams,) => {
     return [
-    `/api/export/final-approved.csv`
+    `/api/export/final-approved.csv`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getExportFinalApprovedCsvQueryOptions = <TData = Awaited<ReturnType<typeof exportFinalApprovedCsv>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof exportFinalApprovedCsv>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getExportFinalApprovedCsvQueryOptions = <TData = Awaited<ReturnType<typeof exportFinalApprovedCsv>>, TError = ErrorType<void>>(params?: ExportFinalApprovedCsvParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof exportFinalApprovedCsv>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getExportFinalApprovedCsvQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getExportFinalApprovedCsvQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof exportFinalApprovedCsv>>> = ({ signal }) => exportFinalApprovedCsv({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof exportFinalApprovedCsv>>> = ({ signal }) => exportFinalApprovedCsv(params, { signal, ...requestOptions });
 
 
 
@@ -1883,19 +1899,19 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ExportFinalApprovedCsvQueryResult = NonNullable<Awaited<ReturnType<typeof exportFinalApprovedCsv>>>
-export type ExportFinalApprovedCsvQueryError = ErrorType<unknown>
+export type ExportFinalApprovedCsvQueryError = ErrorType<void>
 
 
 /**
  * @summary Export only rows passing the server-side final-count gate
  */
 
-export function useExportFinalApprovedCsv<TData = Awaited<ReturnType<typeof exportFinalApprovedCsv>>, TError = ErrorType<unknown>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof exportFinalApprovedCsv>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export function useExportFinalApprovedCsv<TData = Awaited<ReturnType<typeof exportFinalApprovedCsv>>, TError = ErrorType<void>>(
+ params?: ExportFinalApprovedCsvParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof exportFinalApprovedCsv>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
-  const queryOptions = getExportFinalApprovedCsvQueryOptions(options)
+  const queryOptions = getExportFinalApprovedCsvQueryOptions(params,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

@@ -8,6 +8,7 @@
 import type { ListCandidatesFailedCriterion } from './listCandidatesFailedCriterion';
 import type { ListCandidatesFinalStatus } from './listCandidatesFinalStatus';
 import type { ListCandidatesFinancingRelevance } from './listCandidatesFinancingRelevance';
+import type { ListCandidatesTargetDateStatus } from './listCandidatesTargetDateStatus';
 import type { ListCandidatesView } from './listCandidatesView';
 
 export type ListCandidatesParams = {
@@ -21,6 +22,7 @@ tier1?: string;
 tier2?: string;
 scalable_solution?: string;
 financing_relevance?: ListCandidatesFinancingRelevance;
+target_date_status?: ListCandidatesTargetDateStatus;
 temporal_status?: string;
 cluster_role?: string;
 global_decision?: string;

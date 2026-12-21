@@ -127,7 +127,7 @@ export interface CandidateField {
 
 const nullable = (value: unknown): unknown => (value === "" || value === undefined ? null : value);
 
-function cellValue(value: unknown): unknown {
+export function cellValue(value: unknown): unknown {
   if (value instanceof Date) return value.toISOString().slice(0, 10);
   if (value && typeof value === "object") {
     const object = value as Record<string, unknown>;
@@ -142,7 +142,7 @@ function cellValue(value: unknown): unknown {
   return value;
 }
 
-async function loadSourceWorkbook(filePath: string): Promise<ExcelJS.Workbook> {
+export async function loadSourceWorkbook(filePath: string): Promise<ExcelJS.Workbook> {
   // The supplied workbooks use x:-prefixed SpreadsheetML elements. ExcelJS
   // expects unprefixed elements and cannot parse the source files directly.
   // Normalize only the in-memory ZIP; never rewrite the hashed source files.

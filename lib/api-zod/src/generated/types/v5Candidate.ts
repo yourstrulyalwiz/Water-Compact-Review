@@ -7,11 +7,29 @@
  */
 import type { CandidateReviewOpinion } from './candidateReviewOpinion';
 import type { JsonRecord } from './jsonRecord';
+import type { V5CandidateTimingDisplayStatus } from './v5CandidateTimingDisplayStatus';
 
 /**
- * Dataset-scoped candidate baseline, current assessment, derived workflow state, and final-count gate.
+ * Dataset-scoped candidate baseline, current assessment, timing, derived workflow state and final-count gate.
  */
-export type V5Candidate = JsonRecord & {
+export type V5Candidate = JsonRecord & ({
   /** Latest saved Global opinion per reviewer on this candidate's current assessment revision. Personal review progress, not official approval; excludes comments and historical revisions. */
   latest_global_opinions?: CandidateReviewOpinion[];
-};
+  /**
+     * Yes, No or Date to confirm. Null means no assessment.
+     * @nullable
+     */
+  target_date_status?: string | null;
+  /**
+     * Original deadline, range or relative wording. Only populated for Yes.
+     * @nullable
+     */
+  target_date?: string | null;
+  /**
+     * Source reference or explanation of the timing decision.
+     * @nullable
+     */
+  target_date_source?: string | null;
+  timing_revision?: number;
+  timing_display_status?: V5CandidateTimingDisplayStatus;
+});

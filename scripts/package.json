@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "compact:v51:dates": "node --import tsx ./src/compact-v51-dates.ts",
+    "compact:v51:test": "node --import tsx --test ./src/append/v51.test.ts",
     "hello": "tsx ./src/hello.ts",
     "compact:v5:append:validate": "tsx ./src/compact-v5-append.ts validate",
     "compact:v5:append:plan": "tsx ./src/compact-v5-append.ts plan",
@@ -25,6 +27,7 @@
     "pg": "^8.22.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
     "@types/node": "catalog:",
     "@types/pg": "^8.20.0",
     "tsx": "catalog:"

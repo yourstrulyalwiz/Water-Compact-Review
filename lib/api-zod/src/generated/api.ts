@@ -119,6 +119,7 @@ export const ListCandidatesQueryParams = zod.object({
   "tier2": zod.coerce.string().optional(),
   "scalable_solution": zod.coerce.string().optional(),
   "financing_relevance": zod.enum(['0', '1']).optional(),
+  "target_date_status": zod.enum(['Yes', 'No', 'Date to confirm', 'Unassessed', 'Outside scope']).optional(),
   "temporal_status": zod.coerce.string().optional(),
   "cluster_role": zod.coerce.string().optional(),
   "global_decision": zod.coerce.string().optional(),
@@ -143,8 +144,13 @@ export const ListCandidatesResponse = zod.object({
   "decision": zod.string(),
   "assessment_revision": zod.int(),
   "created_at": zod.string()
-})).optional().describe('Latest saved Global opinion per reviewer on this candidate\'s current assessment revision. Personal review progress, not official approval; excludes comments and historical revisions.')
-})).describe('Dataset-scoped candidate baseline, current assessment, derived workflow state, and final-count gate.')),
+})).optional().describe('Latest saved Global opinion per reviewer on this candidate\'s current assessment revision. Personal review progress, not official approval; excludes comments and historical revisions.'),
+  "target_date_status": zod.string().nullish().describe('Yes, No or Date to confirm. Null means no assessment.'),
+  "target_date": zod.string().nullish().describe('Original deadline, range or relative wording. Only populated for Yes.'),
+  "target_date_source": zod.string().nullish().describe('Source reference or explanation of the timing decision.'),
+  "timing_revision": zod.int().optional(),
+  "timing_display_status": zod.enum(['Yes', 'No', 'Date to confirm', 'Unassessed', 'Outside scope']).optional()
+})).describe('Dataset-scoped candidate baseline, current assessment, timing, derived workflow state and final-count gate.')),
   "total": zod.number(),
   "page": zod.number(),
   "limit": zod.number(),
@@ -166,8 +172,13 @@ export const GetCandidateResponse = zod.record(zod.string(), zod.unknown()).and(
   "decision": zod.string(),
   "assessment_revision": zod.int(),
   "created_at": zod.string()
-})).optional().describe('Latest saved Global opinion per reviewer on this candidate\'s current assessment revision. Personal review progress, not official approval; excludes comments and historical revisions.')
-})).describe('Dataset-scoped candidate baseline, current assessment, derived workflow state, and final-count gate.').and(zod.object({
+})).optional().describe('Latest saved Global opinion per reviewer on this candidate\'s current assessment revision. Personal review progress, not official approval; excludes comments and historical revisions.'),
+  "target_date_status": zod.string().nullish().describe('Yes, No or Date to confirm. Null means no assessment.'),
+  "target_date": zod.string().nullish().describe('Original deadline, range or relative wording. Only populated for Yes.'),
+  "target_date_source": zod.string().nullish().describe('Source reference or explanation of the timing decision.'),
+  "timing_revision": zod.int().optional(),
+  "timing_display_status": zod.enum(['Yes', 'No', 'Date to confirm', 'Unassessed', 'Outside scope']).optional()
+})).describe('Dataset-scoped candidate baseline, current assessment, timing, derived workflow state and final-count gate.').and(zod.object({
   "evidence": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
   "relationships": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
   "review_events": zod.array(zod.record(zod.string(), zod.unknown())).optional()
@@ -504,6 +515,11 @@ export const SubmitEvidenceCorrectionResponse = zod.void()
  * Includes Christina, Billy, Juliana, Patricia and Tanvi decision, comment and reviewed_at columns. Only latest Global opinions on the exported assessment revision enter the informational agreement snapshot.
  * @summary Export active dataset and current assessment with each named reviewer's latest decision, comments, and consensus snapshot
  */
+export const ExportMasterCsvQueryParams = zod.object({
+  "schema": zod.enum(['v5', 'v5.1']).optional().describe('Use v5 for the legacy 42-field layout. After migration 005 the default is v5.1 with three additional timing fields.'),
+  "target_date_status": zod.enum(['Yes', 'No', 'Date to confirm', 'Unassessed', 'Outside scope']).optional()
+})
+
 export const ExportMasterCsvResponse = zod.unknown()
 
 
@@ -511,6 +527,11 @@ export const ExportMasterCsvResponse = zod.unknown()
  * Includes the same individual reviewer result and informational agreement columns as the master export, including Tanvi. Reviewer agreement does not change the server-side final-count gate.
  * @summary Export only rows passing the server-side final-count gate
  */
+export const ExportFinalApprovedCsvQueryParams = zod.object({
+  "schema": zod.enum(['v5', 'v5.1']).optional().describe('Use v5 for the legacy 42-field layout. After migration 005 the default is v5.1 with three additional timing fields.'),
+  "target_date_status": zod.enum(['Yes', 'No', 'Date to confirm', 'Unassessed', 'Outside scope']).optional()
+})
+
 export const ExportFinalApprovedCsvResponse = zod.unknown()
 
 

@@ -63,6 +63,12 @@ const MASTER_FIELDS = [
   ["Regional_Comment", "regional_comment"],
   ["Review_Resolution", "review_resolution"],
 ] as const;
+const TIMING_FIELDS = [
+  ["Target_Date_Status", "target_date_status"],
+  ["Target_Date", "target_date"],
+  ["Target_Date_Source", "target_date_source"],
+] as const;
+const V51_FIELDS = [...MASTER_FIELDS, ...TIMING_FIELDS] as const;
 
 function param(value: string | string[] | undefined): string {
   return Array.isArray(value) ? value[0] ?? "" : value ?? "";
@@ -118,6 +124,7 @@ function applyFilters(rows: any[], q: Record<string, string | undefined>) {
     const value = q[queryKey];
     if (value) rows = rows.filter((row) => String(row[rowKey] ?? field(row, rowKey) ?? "") === value);
   }
+  if (q.target_date_status) rows = rows.filter((r) => r.timing_display_status === q.target_date_status);
   if (q.financing_relevance != null) {
     rows = rows.filter((row) => String(field(row, "water_financing_relevance") ?? "") === q.financing_relevance);
   }
@@ -175,15 +182,29 @@ function validateCandidateFilters(q: Record<string, string | undefined>): string
   if (q.unresolved_issue && !["true", "false"].includes(q.unresolved_issue)) {
     return "unresolved_issue must be true or false";
   }
+  if (q.target_date_status && !["Yes", "No", "Date to confirm", "Unassessed", "Outside scope"].includes(q.target_date_status)) {
+    return "Unknown target date status";
+  }
   if (q.financing_relevance && !["0", "1"].includes(q.financing_relevance)) {
     return "financing_relevance must be 0 or 1";
   }
   return null;
 }
 
-async function loadCandidates(id: string) {
+// Code can be deployed before the explicit database migration. Never perform
+// DDL here. Missing migrations keep the v5 projection and export operational.
+async function hasTimingView() {
+  const result = await pool.query("SELECT to_regclass('compact_v5.current_target_dates') IS NOT NULL AS ready");
+  return result.rows[0].ready === true;
+}
+
+async function loadCandidates(id: string, candidateId?: string, timingReady?: boolean) {
+  const timing = timingReady ?? await hasTimingView();
+  const timingJoin = timing ? `LEFT JOIN compact_v5.current_target_dates td
+    ON td.dataset_id=b.dataset_id AND td.candidate_id=b.candidate_id
+    AND td.assessment_revision=a.assessment_revision` : "";
   const result = await pool.query(
-    `SELECT b.*, b.source_row AS raw_row,
+    `SELECT b.*, b.source_row AS raw_row, ${timing ? "to_jsonb(td)" : "NULL::jsonb"} AS effective_timing,
             a.assessment_revision, to_jsonb(a) AS assessment_data, a.created_by AS author_id, a.change_reason,
              a.created_at AS assessment_created_at,
              f.final_status, f.survivor_candidate_id, qa.qa_checks,
@@ -195,6 +216,7 @@ async function loadCandidates(id: string) {
        WHERE a.dataset_id = b.dataset_id AND a.candidate_id = b.candidate_id
        ORDER BY assessment_revision DESC LIMIT 1
      ) a ON TRUE
+     ${timingJoin}
      LEFT JOIN LATERAL (
        SELECT final_status, survivor_candidate_id
        FROM compact_v5.finalizations f
@@ -217,9 +239,9 @@ async function loadCandidates(id: string) {
          ON e.dataset_id = ce.dataset_id AND e.evidence_id = ce.evidence_id
        WHERE ce.dataset_id = b.dataset_id AND ce.candidate_id = b.candidate_id
      ) evid ON TRUE
-     WHERE b.dataset_id = $1
+     WHERE b.dataset_id = $1 ${candidateId === undefined ? "" : "AND b.candidate_id=$2"}
      ORDER BY b.candidate_id`,
-    [id],
+    candidateId === undefined ? [id] : [id, candidateId],
   );
   const workflows = await candidateWorkflows(
     id,
@@ -232,7 +254,7 @@ async function loadCandidates(id: string) {
       const sourceRow =
         row.raw_row && typeof row.raw_row === "object" ? row.raw_row : {};
       const baseline = Object.fromEntries(
-        MASTER_FIELDS.map(([header, key]) => [
+        V51_FIELDS.map(([header, key]) => [
           key,
           row[key] ?? sourceRow[header] ?? null,
         ]),
@@ -242,7 +264,12 @@ async function loadCandidates(id: string) {
         row.assessment_data && typeof row.assessment_data === "object"
           ? row.assessment_data
           : {};
-      const assessment = { ...baseline, ...assessmentData };
+      const { effective_timing: dates, ...original } = row;
+      const assessment = { ...baseline, ...assessmentData,
+        target_date_status: dates?.target_date_status ?? null,
+        target_date: dates?.target_date ?? null,
+        target_date_source: dates?.target_date_source ?? null,
+      };
       const qaChecks = row.qa_checks ?? [];
       const revision = Number(row.assessment_revision ?? 0);
       const workflow = workflows.get(String(row.candidate_id))!;
@@ -258,8 +285,11 @@ async function loadCandidates(id: string) {
         unresolvedDisagreement: workflow.unresolvedDisagreement,
       });
       return {
-        ...row,
+        ...original,
         ...assessment,
+        timing_revision: dates?.timing_revision ?? 0,
+        timing_display_status: assessment.target_date_status ??
+          (assessment.candidate_stream === "High-confidence Non-reform" ? "Outside scope" : "Unassessed"),
         candidate_id: row.candidate_id,
         candidate_stream: assessment.candidate_stream,
         country: row.country_code ?? row.country ?? baseline.country,
@@ -308,7 +338,7 @@ router.get("/candidates/:candidateId", async (req: any, res): Promise<void> => {
   const id = datasetId(req);
   if (!id) return;
   const candidateId = param(req.params.candidateId);
-  const [candidate] = (await loadCandidates(id)).filter((r) => r.candidate_id === candidateId);
+  const [candidate] = await loadCandidates(id, candidateId);
   if (!candidate) {
     res.status(404).json({ error: "Candidate not found in active dataset" });
     return;
@@ -535,7 +565,9 @@ router.post("/candidates/:candidateId/assessment-proposals", async (req: any, re
       res.status(400).json({ error: "candidate_stream is invalid" });
       return;
     }
-    if (![0, 1, "0", "1"].includes(nextData.water_financing_relevance)) {
+    const unassessed = nextData.candidate_stream === "High-confidence Non-reform"
+      && nextData.water_financing_relevance === null && current.rows[0].assessment_data.water_financing_relevance === null;
+    if (!unassessed && ![0, 1, "0", "1"].includes(nextData.water_financing_relevance)) {
       await client.query("ROLLBACK");
       res.status(400).json({ error: "water_financing_relevance must be binary 0/1" });
       return;
@@ -859,14 +891,24 @@ async function exportCandidates(req: any, res: any, finalOnly: boolean) {
     res.status(400).json({ error: invalidFilter });
     return;
   }
-  let rows = await loadCandidates(id);
+  const timing = await hasTimingView();
+  if (query.schema && !["v5", "v5.1"].includes(query.schema)) {
+    res.status(400).json({ error: "schema must be v5 or v5.1" });
+    return;
+  }
+  if (query.schema === "v5.1" && !timing) {
+    res.status(409).json({ error: "Target date migration has not been applied" });
+    return;
+  }
+  const fields = timing && query.schema !== "v5" ? V51_FIELDS : MASTER_FIELDS;
+  let rows = await loadCandidates(id, undefined, timing);
   rows = applyFilters(rows, query);
   if (finalOnly) rows = rows.filter((row) => row.count_in_final_reform_total === 1);
   // The wide master file is a snapshot of the latest opinion from each named
   // reviewer on the current assessment. The append-only history is exported separately.
   const reviewerDecisions = await loadReviewExportIndex(id);
   const headers = [
-    ...MASTER_FIELDS.map(([header]) => header),
+    ...fields.map(([header]) => header),
     "Current_Assessment_Revision",
     "Baseline_Candidate_Stream",
     "Count_in_Final_Reform_Total_Server_Derived",
@@ -876,7 +918,7 @@ async function exportCandidates(req: any, res: any, finalOnly: boolean) {
     rows.map((row) => {
       const byReviewer = reviewerDecisions.get(`${row.candidate_id}:${row.assessment_revision}`);
       return [
-      ...MASTER_FIELDS.map(([, key]) => {
+      ...fields.map(([, key]) => {
         if (key === "global_review_decision") return row.global_review_decision;
         if (key === "regional_confirmation_decision") return row.regional_confirmation_decision;
         if (key === "final_status") return row.final_status;

@@ -243,6 +243,17 @@ export interface StatsResponse {
 
 export interface JsonRecord { [key: string]: unknown }
 
+export type V5CandidateTimingDisplayStatus = typeof V5CandidateTimingDisplayStatus[keyof typeof V5CandidateTimingDisplayStatus];
+
+
+export const V5CandidateTimingDisplayStatus = {
+  Yes: 'Yes',
+  No: 'No',
+  Date_to_confirm: 'Date to confirm',
+  Unassessed: 'Unassessed',
+  Outside_scope: 'Outside scope',
+} as const;
+
 export interface CandidateReviewOpinion {
   event_id: string;
   reviewer_id: string;
@@ -252,12 +263,29 @@ export interface CandidateReviewOpinion {
 }
 
 /**
- * Dataset-scoped candidate baseline, current assessment, derived workflow state, and final-count gate.
+ * Dataset-scoped candidate baseline, current assessment, timing, derived workflow state and final-count gate.
  */
-export type V5Candidate = JsonRecord & {
+export type V5Candidate = JsonRecord & ({
   /** Latest saved Global opinion per reviewer on this candidate's current assessment revision. Personal review progress, not official approval; excludes comments and historical revisions. */
   latest_global_opinions?: CandidateReviewOpinion[];
-};
+  /**
+     * Yes, No or Date to confirm. Null means no assessment.
+     * @nullable
+     */
+  target_date_status?: string | null;
+  /**
+     * Original deadline, range or relative wording. Only populated for Yes.
+     * @nullable
+     */
+  target_date?: string | null;
+  /**
+     * Source reference or explanation of the timing decision.
+     * @nullable
+     */
+  target_date_source?: string | null;
+  timing_revision?: number;
+  timing_display_status?: V5CandidateTimingDisplayStatus;
+});
 
 export interface V5CandidateListResponse {
   candidates: V5Candidate[];
@@ -404,6 +432,7 @@ tier1?: string;
 tier2?: string;
 scalable_solution?: string;
 financing_relevance?: ListCandidatesFinancingRelevance;
+target_date_status?: ListCandidatesTargetDateStatus;
 temporal_status?: string;
 cluster_role?: string;
 global_decision?: string;
@@ -463,6 +492,17 @@ export const ListCandidatesFinancingRelevance = {
   NUMBER_1: '1',
 } as const;
 
+export type ListCandidatesTargetDateStatus = typeof ListCandidatesTargetDateStatus[keyof typeof ListCandidatesTargetDateStatus];
+
+
+export const ListCandidatesTargetDateStatus = {
+  Yes: 'Yes',
+  No: 'No',
+  Date_to_confirm: 'Date to confirm',
+  Unassessed: 'Unassessed',
+  Outside_scope: 'Outside scope',
+} as const;
+
 export type ListRelationshipsParams = {
 candidateId?: string;
 };
@@ -478,4 +518,58 @@ reform_type_tier_1?: string;
 human_review_status?: string;
 search?: string;
 };
+
+export type ExportMasterCsvParams = {
+/**
+ * Use v5 for the legacy 42-field layout. After migration 005 the default is v5.1 with three additional timing fields.
+ */
+schema?: ExportMasterCsvSchema;
+target_date_status?: ExportMasterCsvTargetDateStatus;
+};
+
+export type ExportMasterCsvSchema = typeof ExportMasterCsvSchema[keyof typeof ExportMasterCsvSchema];
+
+
+export const ExportMasterCsvSchema = {
+  v5: 'v5',
+  v51: 'v5.1',
+} as const;
+
+export type ExportMasterCsvTargetDateStatus = typeof ExportMasterCsvTargetDateStatus[keyof typeof ExportMasterCsvTargetDateStatus];
+
+
+export const ExportMasterCsvTargetDateStatus = {
+  Yes: 'Yes',
+  No: 'No',
+  Date_to_confirm: 'Date to confirm',
+  Unassessed: 'Unassessed',
+  Outside_scope: 'Outside scope',
+} as const;
+
+export type ExportFinalApprovedCsvParams = {
+/**
+ * Use v5 for the legacy 42-field layout. After migration 005 the default is v5.1 with three additional timing fields.
+ */
+schema?: ExportFinalApprovedCsvSchema;
+target_date_status?: ExportFinalApprovedCsvTargetDateStatus;
+};
+
+export type ExportFinalApprovedCsvSchema = typeof ExportFinalApprovedCsvSchema[keyof typeof ExportFinalApprovedCsvSchema];
+
+
+export const ExportFinalApprovedCsvSchema = {
+  v5: 'v5',
+  v51: 'v5.1',
+} as const;
+
+export type ExportFinalApprovedCsvTargetDateStatus = typeof ExportFinalApprovedCsvTargetDateStatus[keyof typeof ExportFinalApprovedCsvTargetDateStatus];
+
+
+export const ExportFinalApprovedCsvTargetDateStatus = {
+  Yes: 'Yes',
+  No: 'No',
+  Date_to_confirm: 'Date to confirm',
+  Unassessed: 'Unassessed',
+  Outside_scope: 'Outside scope',
+} as const;
 

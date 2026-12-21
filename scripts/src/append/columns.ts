@@ -14,6 +14,16 @@ export const columns = {
 export type Table = keyof typeof columns;
 export type Row = Record<string, any>;
 export const tables = Object.keys(columns) as Table[];
+export const timingKeys = ['target_date_status', 'target_date', 'target_date_source'] as const;
+export const V51_FORMAT = 'water-compact-append-handoff-v2';
+export function insertKeys(table: Table, manifest: Row) {
+  const names = columns[table].split(',');
+  if (table === 'candidate_baselines' && manifest.package_format === V51_FORMAT) {
+    names.splice(names.indexOf('country_code'), 0, ...timingKeys);
+  }
+  return names;
+}
+
 export const assessmentFields = 'candidate_stream,c1_explicit_commitment,c2_discrete_actionable_mechanism,c3_system_change,c4_not_merely_implementation,c5_distinct_reform_action,c6_trackable_monitorable,llm_decision_rationale,cluster_role,primary_pillar,primary_scalable_solution,additional_scalable_solutions,primary_tier1_reform_domain,tier2_reform_category,secondary_reform_domain_tags,lead_institution_actor,water_financing_relevance,temporal_status,monitoring_completion_criterion,reform_action_statement_english'.split(',');
 export function initialAssessment(row: Row): Row {
   return { candidate_id: row.candidate_id, assessment_revision: 1,

@@ -157,6 +157,9 @@ paths:
         - name: financing_relevance
           in: query
           schema: { type: string, enum: ["0", "1"] }
+        - name: target_date_status
+          in: query
+          schema: { type: string, enum: ["Yes", "No", "Date to confirm", "Unassessed", "Outside scope"] }
         - name: temporal_status
           in: query
           schema: { type: string }
@@ -591,7 +594,17 @@ paths:
         Includes Christina, Billy, Juliana, Patricia and Tanvi decision, comment
         and reviewed_at columns. Only latest Global opinions on the exported
         assessment revision enter the informational agreement snapshot.
+      parameters:
+        - name: schema
+          in: query
+          description: Use v5 for the legacy 42-field layout. After migration 005 the default is v5.1 with three additional timing fields.
+          schema: { type: string, enum: ["v5", "v5.1"] }
+        - name: target_date_status
+          in: query
+          schema: { type: string, enum: ["Yes", "No", "Date to confirm", "Unassessed", "Outside scope"] }
       responses:
+        "409":
+          description: Requested v5.1 export before the timing migration
         "200":
           description: UTF-8 CSV
           content:
@@ -605,7 +618,17 @@ paths:
         Includes the same individual reviewer result and informational agreement
         columns as the master export, including Tanvi. Reviewer agreement does
         not change the server-side final-count gate.
+      parameters:
+        - name: schema
+          in: query
+          description: Use v5 for the legacy 42-field layout. After migration 005 the default is v5.1 with three additional timing fields.
+          schema: { type: string, enum: ["v5", "v5.1"] }
+        - name: target_date_status
+          in: query
+          schema: { type: string, enum: ["Yes", "No", "Date to confirm", "Unassessed", "Outside scope"] }
       responses:
+        "409":
+          description: Requested v5.1 export before the timing migration
         "200":
           description: UTF-8 CSV, headed even when empty
           content:
@@ -1116,7 +1139,21 @@ components:
               type: array
               description: Latest saved Global opinion per reviewer on this candidate's current assessment revision. Personal review progress, not official approval; excludes comments and historical revisions.
               items: { $ref: "#/components/schemas/CandidateReviewOpinion" }
-      description: Dataset-scoped candidate baseline, current assessment, derived workflow state, and final-count gate.
+            target_date_status:
+              type: ["string", "null"]
+              description: Yes, No or Date to confirm. Null means no assessment.
+            target_date:
+              type: ["string", "null"]
+              description: Original deadline, range or relative wording. Only populated for Yes.
+            target_date_source:
+              type: ["string", "null"]
+              description: Source reference or explanation of the timing decision.
+            timing_revision:
+              type: integer
+            timing_display_status:
+              type: string
+              enum: ["Yes", "No", "Date to confirm", "Unassessed", "Outside scope"]
+      description: Dataset-scoped candidate baseline, current assessment, timing, derived workflow state and final-count gate.
 
     CandidateReviewOpinion:
       type: object
