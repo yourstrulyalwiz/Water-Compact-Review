@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { V51_FORMAT } from './append/columns.js';
+import { openSourceCategories } from './append/v51.js';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +30,7 @@ async function main() {
   const pkg = await validatePackage(getArg(args, '--manifest'));
   const base = { package_sha256: pkg.fingerprint, batch_key: pkg.manifest.batch_key, additions: pkg.manifest.expected_table_deltas,
     ...(pkg.manifest.package_format === V51_FORMAT ? { timing: pkg.manifest.timing_counts,
-      taxonomy_review: pkg.reference.Taxonomy_Questions.map((q: {candidate_id: string}) => q.candidate_id),
+      taxonomy_review: openSourceCategories(pkg.reference.Taxonomy_Questions).map(q => q.candidate_id),
       destination_check_required: true } : {}) };
   if (command === 'validate') return { ...base, result: 'valid', files_checked: pkg.files.length };
   if (command === 'prepare') {
@@ -52,6 +53,10 @@ async function main() {
     // Plan and verify run in one consistent, read-only snapshot.
     if (command !== 'apply') await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const plan = await preflight(client, pkg, dataset);
+    if (base.destination_check_required) {
+      base.destination_check_required = false;
+      base.taxonomy_review = [];
+    }
     if (command === 'plan') {
       const snapshot = await inventory(client, dataset);
       if (plan.existing) await verifyBatch(client, pkg, dataset, plan.existing.batch_id);

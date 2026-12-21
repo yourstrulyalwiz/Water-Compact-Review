@@ -16,6 +16,18 @@ import {
 } from "../lib/compact-v5.js";
 
 const router: IRouter = Router();
+
+// Keep the immutable QA log for provenance. A source category question drops
+// off the review queue only when its exact pair is registered on this dataset.
+const openQaCheck = `NOT EXISTS (
+  SELECT 1 FROM compact_v5.taxonomy_categories t
+  WHERE q.check_name = 'Annex D category' AND q.status = 'Review'
+    AND q.candidate_id = q.raw_row->>'Candidate_ID'
+    AND t.dataset_id = q.dataset_id
+    AND t.tier1_domain = q.raw_row->>'Tier_1'
+    AND t.tier2_category = q.raw_row->>'Tier_2'
+    AND t.tier2_category = q.detail
+)`;
 const SERVER_MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const GLOBAL_DECISIONS = new Set(["Approve", "Revise", "Reject", "Consolidate", "Needs Discussion"]);
 const REGIONAL_DECISIONS = new Set(["Confirm", "Confirm with Revision", "Disagree", "Needs Discussion", "Pending"]);
@@ -227,7 +239,7 @@ async function loadCandidates(id: string, candidateId?: string, timingReady?: bo
      LEFT JOIN LATERAL (
        SELECT COALESCE(json_agg(to_jsonb(q) ORDER BY q.qa_check_id), '[]'::json) AS qa_checks
        FROM compact_v5.qa_checks q
-       WHERE q.dataset_id = b.dataset_id AND q.candidate_id = b.candidate_id
+       WHERE q.dataset_id = b.dataset_id AND q.candidate_id = b.candidate_id AND ${openQaCheck}
      ) qa ON TRUE
      LEFT JOIN LATERAL (
        SELECT string_agg(
@@ -778,7 +790,7 @@ router.get("/stats", async (req: any, res): Promise<void> => {
 router.get("/qa-checks", async (req: any, res): Promise<void> => {
   const id = datasetId(req);
   if (!id) return;
-  const result = await pool.query("SELECT * FROM compact_v5.qa_checks WHERE dataset_id = $1 ORDER BY qa_check_id", [id]);
+  const result = await pool.query(`SELECT q.* FROM compact_v5.qa_checks q WHERE q.dataset_id = $1 AND ${openQaCheck} ORDER BY qa_check_id`, [id]);
   res.json(result.rows);
 });
 

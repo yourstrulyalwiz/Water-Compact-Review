@@ -11,7 +11,8 @@ import type { PoolClient } from 'pg';
 import { columns, tables, type Row } from './columns.js';
 import { sha, validatePackage, type AppendPackage } from './package.js';
 import { preflight, inventory, assertPreserved, applyAppend, verifyBatch } from './database.js';
-import { validateTiming } from './v51.js';
+import { openSourceCategories, validateTiming } from './v51.js';
+import additions from './annex-d-v51.json' with { type: 'json' };
 import { dateTemplate, processDates } from './target-dates.js';
 import { installPdfAssets, verifyPdfAssets } from './assets.js';
 
@@ -174,6 +175,12 @@ test('timing rules preserve text and require evidence for negative and uncertain
   assert.throws(() => validateTiming(dates, false));
 });
 
+test('Annex D approval is specific to both the parent domain and category', () => {
+  const otherDomain = { ...additions[0], Tier1_Domain: additions[1]!.Tier1_Domain };
+  const otherLabel = { ...additions[1], Tier2_Category: 'Unreviewed category' };
+  assert.deepEqual(openSourceCategories([...additions, otherDomain, otherLabel]), [otherDomain, otherLabel]);
+});
+
 test('upgrade, history, API exports, rollback, immutable reviews and optional full rehearsal', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'v51-rehearsal-'));
   const db = new PGlite();
@@ -282,6 +289,9 @@ test('upgrade, history, API exports, rollback, immutable reviews and optional fu
   const csv = '/export/master.csv';
   const legacy = await get(csv);
   assert(!legacy.includes('Target_Date_Status'));
+  const expand = () => migration('006_compact_v51_taxonomy');
+  await assert.rejects(expand(), /Apply migration 005/);
+  await db.exec('ROLLBACK');
   const beforeMigration = await inventory(client, dataset);
   await migration('005_compact_v51_target_dates');
   await migration('005_compact_v51_target_dates');
@@ -366,9 +376,59 @@ test('upgrade, history, API exports, rollback, immutable reviews and optional fu
   t.diagnostic(
     'Legacy 42-field import, unchanged legacy CSV, approval, consensus, corrected text, history and date checks passed',
   );
-  if (process.env.V51_REHEARSAL) {
-    const pkg = await validatePackage(process.env.V51_REHEARSAL);
+  const pkg = process.env.V51_REHEARSAL ? await validatePackage(process.env.V51_REHEARSAL) : null;
+  const baseline = pkg ? openSourceCategories(pkg.reference.Taxonomy)
+    : additions.map(a => ({ ...a, Tier2_Category: 'Original ' + a.Tier1_Code }));
+  const seed = async (r: Row) => query(
+    `INSERT INTO compact_v5.taxonomy_categories
+      (dataset_id,tier1_code,tier1_domain,tier2_category,methodology_version) VALUES ($1,$2,$3,$4,'5')`,
+    [dataset, 'D' + r.Tier1_Domain.split('.')[0].padStart(2, '0'), r.Tier1_Domain, r.Tier2_Category],
+  );
+  // The second parent is missing. Even the first addition must roll back.
+  const secondDomain = additions[1]!.Tier1_Domain;
+  for (const r of baseline) if (r.Tier1_Domain !== secondDomain) await seed(r);
+  const partial = await inventory(client, dataset);
+  await assert.rejects(expand(), /D05/);
+  await db.exec('ROLLBACK');
+  assert.deepEqual(await inventory(client, dataset), partial);
+  for (const r of baseline) if (r.Tier1_Domain === secondDomain) await seed(r);
+  if (pkg) {
+    for (const r of pkg.reference.Scalable_Solutions) {
+      await query(
+        `INSERT INTO compact_v5.scalable_solutions
+          (dataset_id,code,label,methodology_version) VALUES ($1,$2,'test','5.1')`,
+        [dataset, r.Code],
+      );
+    }
+    const affected = pkg.data.candidate_baselines.filter(r => additions.some(a =>
+      a.Tier1_Domain === r.primary_tier1_reform_domain && a.Tier2_Category === r.tier2_reform_category));
+    if (affected.length) await assert.rejects(preflight(client, pkg, dataset),
+      e => e instanceof Error && affected.every(r => e.message.includes(r.candidate_id)));
+  }
+  const beforeExpansion = await inventory(client, dataset);
+  await expand();
+  const expanded = await inventory(client, dataset);
+  assertPreserved(beforeExpansion, expanded);
+  const registry = (await query(`SELECT tier1_code, tier1_domain, tier2_category, methodology_version
+    FROM compact_v5.taxonomy_categories ORDER BY tier1_code`)).rows;
+  assert.equal(registry.length, baseline.length + 2);
+  assert.deepEqual(registry.filter(r => r.methodology_version === '5.1'), additions.map(a => ({
+    tier1_code: a.Tier1_Code, tier1_domain: a.Tier1_Domain,
+    tier2_category: a.Tier2_Category, methodology_version: '5.1',
+  })));
+  await expand();
+  assert.deepEqual(await inventory(client, dataset), expanded);
+  t.diagnostic(`Migration 006 verified, ${baseline.length} to ${registry.length} entries, rollback and retry passed`);
+  if (pkg) {
     await rehearse(pkg, client, dir);
+    const qa = await get('/qa-checks');
+    for (const q of pkg.reference.Taxonomy_Questions) {
+      assert(!qa.some((r: Row) => r.check_name === 'Annex D category' && r.candidate_id === q.candidate_id));
+      const detail = await get('/candidates/:candidateId', { candidateId: q.candidate_id });
+      assert(!detail.qa_checks.some((r: Row) => r.check_name === 'Annex D category'));
+    }
+    assert.equal(qa.filter((r: Row) => r.check_name === 'Target date').length,
+      pkg.manifest.timing_counts['Date to confirm'] ?? 0);
     assertPreserved(original, await inventory(client, dataset));
     await verifyBatch(client, old, dataset, prior.batch_id);
     const sample = pkg.data.candidate_baselines.find((r) => r.target_date_status === 'Yes')!;
@@ -385,33 +445,14 @@ test('upgrade, history, API exports, rollback, immutable reviews and optional fu
 });
 
 async function rehearse(pkg: AppendPackage, client: PoolClient, dir: string) {
-  // Only this disposable Postgres instance receives the test reference rows.
-  const seedTaxonomy = async (rows: Row[]) => {
-    for (const r of rows) {
-      await client.query(
-        `INSERT INTO compact_v5.taxonomy_categories
-        (dataset_id,tier1_code,tier1_domain,tier2_category,methodology_version) VALUES ($1,'test',$2,$3,'5.1')`,
-        [dataset, r.Tier1_Domain, r.Tier2_Category],
-      );
-    }
-  };
-  await seedTaxonomy(pkg.reference.Taxonomy);
-  for (const r of pkg.reference.Scalable_Solutions) {
-    await client.query(
-      `INSERT INTO compact_v5.scalable_solutions
-      (dataset_id,code,label,methodology_version) VALUES ($1,$2,'test','5.1')`,
-      [dataset, r.Code],
-    );
-  }
   const questions = pkg.reference.Taxonomy_Questions;
-  if (questions.length) {
-    // First simulate the published taxonomy without exceptions. Then test
-    // the positive path only in this test database with hypothetical entries.
-    await assert.rejects(
-      preflight(client, pkg, dataset),
-      (e) => e instanceof Error && questions.every((q: Row) => e.message.includes(q.candidate_id)),
-    );
-    await seedTaxonomy(questions);
+  const firstRow = pkg.data.candidate_baselines.find(r => r.primary_tier1_reform_domain)!;
+  const originalLabel = firstRow.tier2_reform_category;
+  try {
+    firstRow.tier2_reform_category = 'Unreviewed category';
+    await assert.rejects(preflight(client, pkg, dataset), /Unregistered taxonomy/);
+  } finally {
+    firstRow.tier2_reform_category = originalLabel;
   }
   const snapshot = await inventory(client, dataset);
   const plan = await preflight(client, pkg, dataset);

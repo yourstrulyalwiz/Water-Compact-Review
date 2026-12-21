@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { randomUUID } from 'node:crypto';
-import { domain } from './v51.js';
+import { domain, isV51Addition } from './v51.js';
 import { insertKeys, V51_FORMAT, tables, canonical, initialAssessment, type Row } from './columns.js';
 import { requireThat, type AppendPackage } from './package.js';
 
@@ -43,6 +43,17 @@ export function assertPreserved(before: Inventory, after: Inventory) {
     }
   }
 }
+export class UnregisteredTaxonomy extends Error {
+  readonly missing: { id: string; label: string }[];
+  readonly needsMigration006: boolean;
+
+  constructor(rows: Row[]) {
+    super(`Unregistered taxonomy for ${rows.map(r => r.candidate_id).join(', ')}`);
+    this.missing = rows.map(r => ({ id: r.candidate_id, label: r.tier2_reform_category }));
+    this.needsMigration006 = rows.every(r => isV51Addition(r.primary_tier1_reform_domain, r.tier2_reform_category));
+  }
+}
+
 export async function preflight(client: PoolClient, pkg: AppendPackage, dataset: string) {
   const schema = await client.query(`SELECT to_regclass('compact_v5.dataset_state') AS state`);
   requireThat(schema.rows[0].state, 'V5 absent: this append path is not applicable');
@@ -77,7 +88,7 @@ export async function preflight(client: PoolClient, pkg: AppendPackage, dataset:
     const registered = new Set(tax.rows.map(r => canonical([domain(r.tier1_domain), r.tier2_category])));
     const missing = pkg.data.candidate_baselines.filter(r => r.primary_tier1_reform_domain &&
       !registered.has(canonical([domain(r.primary_tier1_reform_domain), r.tier2_reform_category])));
-    requireThat(!missing.length, `Unregistered taxonomy for ${missing.map(r => r.candidate_id).join(', ')}`);
+    if (missing.length) throw new UnregisteredTaxonomy(missing);
   } else {
     requireThat(pkg.reference.Taxonomy.every((r: Row) => pairs.has(canonical([r.Tier1_Domain, r.Tier2_Category]))), 'Live taxonomy differs');
   }
