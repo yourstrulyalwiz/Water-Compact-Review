@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "compact:v51:dates": "node --import tsx ./src/compact-v51-dates.ts",
+    "compact:imports:test": "node --import tsx --test ../artifacts/api-server/src/routes/import-manager.test.ts ./src/append/upload.test.ts",
     "compact:v51:test": "node --import tsx --test ./src/append/v51.test.ts",
     "hello": "tsx ./src/hello.ts",
     "compact:v5:append:validate": "tsx ./src/compact-v5-append.ts validate",
@@ -24,12 +25,14 @@
     "exceljs": "^4.4.0",
     "jszip": "^3.10.2",
     "pdfjs-dist": "^4.4.168",
-    "pg": "^8.22.0"
+    "pg": "^8.22.0",
+    "yauzl": "^3.4.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.3",
     "@types/node": "catalog:",
     "@types/pg": "^8.20.0",
+    "@types/yauzl": "^2.10.3",
     "tsx": "catalog:"
   }
 }

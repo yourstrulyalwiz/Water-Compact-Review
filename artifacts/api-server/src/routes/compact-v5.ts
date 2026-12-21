@@ -824,6 +824,11 @@ async function readPdfAsset(assetPath: string, expectedSha256: string): Promise<
     path.resolve(process.cwd(), "../.."),
     path.resolve(SERVER_MODULE_DIR, "../../.."),
   ]);
+  // Uploaded development PDFs stay outside the source and deployment bundle.
+  if (process.env.NODE_ENV === "development" && !process.env.REPLIT_DEPLOYMENT) {
+    const repo = path.resolve(SERVER_MODULE_DIR, import.meta.url.endsWith(".mjs") ? "../../.." : "../../../..");
+    roots.add(path.join(repo, ".local/compact-imports"));
+  }
   const candidates = new Set<string>();
   for (const root of roots) {
     candidates.add(path.resolve(root, "source_package/documents", relativeAsset));

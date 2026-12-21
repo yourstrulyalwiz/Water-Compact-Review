@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import importManager from "./import-manager";
 import healthRouter from "./health";
 import documentsRouter from "./documents";
 import candidatesRouter from "./candidates";
@@ -13,6 +14,7 @@ import appendReadinessRouter from "./append-readiness";
 const router: IRouter = Router();
 
 router.use(healthRouter);
+router.use("/compact-imports", importManager);
 // Fixed bundled-asset check is independent of dataset activation and imports.
 router.use(appendReadinessRouter);
 // Prefer the dataset-scoped v5 API when compact_v5 has an active pointer.
