@@ -298,8 +298,12 @@ router.post(
         return;
       }
       if (!apply && live && result.state === 'ready') {
-        result.approvalId = live.approvalId;
-        if (writable) result.ticket = liveTicket(live.approvalId, session);
+        if (writable) {
+          result.ticket = liveTicket(live.approvalId, session);
+        } else if ((!compact || config.archive) && live.issue) {
+          result.approvalValue = live.approvalValue;
+          result.approvalIssue = live.issue;
+        }
       } else if (!apply && writable && result.state === 'ready') {
         result.ticket = randomUUID();
         if (previews.size >= 20) previews.delete(previews.keys().next().value!);

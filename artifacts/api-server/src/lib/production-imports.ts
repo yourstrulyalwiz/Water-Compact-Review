@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 const env = process.env;
 
@@ -33,24 +33,49 @@ export function liveApproval(
   digest: string,
 ) {
   const url = new URL(env.DATABASE_URL!);
-  const approvalId = sign([
-    'compact-import-v1',
-    env.REPL_ID,
-    url.hostname,
-    url.port,
-    target.db,
-    target.dataset,
-    kind,
-    scope,
-    country,
-    digest,
-  ]);
+  // The owner pins ONE file and destination in the deployment configuration.
+  // This fingerprint is shown in Preview. It is never a credential supplied
+  // by the browser. Session keys and deployment IDs can change on republish.
+  const destination = createHash('sha256')
+    .update(JSON.stringify([
+      'compact-destination-v2',
+      url.hostname.toLowerCase(),
+      url.port || '5432',
+      target.db,
+      target.dataset,
+      target.id,
+      kind === 'compact' ? env.PRIVATE_OBJECT_DIR : null,
+      kind,
+      scope,
+      country,
+    ]))
+    .digest('hex');
+  const approvalValue = `backup-verified-v2-${destination}-${digest}`;
+  const configured = env.COMPACT_PRODUCTION_APPROVAL;
   const enabled =
     env.NODE_ENV === 'production' &&
     env.REPLIT_DEPLOYMENT === '1' &&
     !!target.dataset &&
-    env.COMPACT_PRODUCTION_APPROVAL === 'backup-verified-' + approvalId;
-  return { approvalId, enabled };
+    !!target.id &&
+    /^[a-f0-9]{64}$/.test(digest) &&
+    configured === approvalValue;
+
+  // Keep the live authorization signed for this exact deployment. A changed
+  // signing key or deployment requires a fresh preview, not a new owner pin.
+  const approvalId = sign(['compact-import-v2', env.REPL_ID, url.hostname, url.port, approvalValue]);
+  const issue = approvalIssue(configured, destination, digest);
+  return { approvalId, approvalValue, enabled, issue };
+}
+
+// Report what the owner should check without returning their saved setting.
+function approvalIssue(value: string | undefined, destination: string, digest: string) {
+  if (!value) return 'missing';
+  if (/^backup-verified-[a-f0-9]{64}$/.test(value)) return 'legacy';
+  const parsed = /^backup-verified-v2-([a-f0-9]{64})-([a-f0-9]{64})$/.exec(value);
+  if (!parsed) return 'format';
+  if (parsed[1] !== destination) return 'destination';
+  if (parsed[2] !== digest) return 'file';
+  return null;
 }
 
 // A second request can be served by a different autoscale instance. The
