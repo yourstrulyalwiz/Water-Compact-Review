@@ -33,9 +33,17 @@ type Country = {
   no: number;
   uncertain: number;
 };
+const approvalMessages = {
+  missing: 'Set the production approval for this file before importing.',
+  legacy: 'This deployment uses an older approval. Replace it once with the new value below.',
+  format: 'Check the full production approval value for missing characters, quotes or extra spaces.',
+  destination: 'The destination or import scope differs from the saved approval. Verify the database, dataset and scope before approving.',
+  file: 'The saved approval covers a different file. Select the original file or review this one for approval.',
+};
 type Preview = {
   ticket?: string;
-  approvalId?: string;
+  approvalValue?: string;
+  approvalIssue?: keyof typeof approvalMessages;
   state: 'ready' | 'offline' | 'blocked' | 'existing' | 'unchanged';
   problem?: string;
 } & (
@@ -179,6 +187,33 @@ function PackageSummary({ data }: { data: Extract<Preview, { countries: Country[
   );
 }
 
+function ApprovalValue({ value }: { value: string }) {
+  const [message, setMessage] = useState('');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setMessage('Copied');
+    } catch {
+      setMessage('Select the value and use your keyboard to copy it.');
+    }
+  }
+  return (
+    <>
+      <div className="flex items-center gap-2">
+        <Input
+          aria-label="Approval value for this file"
+          readOnly
+          onFocus={(e) => e.currentTarget.select()}
+          className="min-w-0 font-mono text-xs"
+          value={value}
+        />
+        <Button type="button" size="sm" variant="outline" onClick={copy}>Copy value</Button>
+      </div>
+      {message && <p role="status" className="mt-1 text-xs">{message}</p>}
+    </>
+  );
+}
+
 function Results({ data, archive }: { data: Preview; archive: boolean }) {
   const status = {
     blocked: data.problem?.startsWith('Unregistered taxonomy for ')
@@ -196,11 +231,11 @@ function Results({ data, archive }: { data: Preview; archive: boolean }) {
         ? ''
         : 'countries' in data && !archive
           ? ' Private storage is required before import.'
-          : data.approvalId
-            ? ' This file needs production approval before it can be saved.'
+          : data.approvalIssue
+            ? ' ' + approvalMessages[data.approvalIssue]
             : ' This session is read-only.'),
   };
-  const { ticket: _private, ...report } = data;
+  const { ticket: _private, approvalValue: _approval, ...report } = data;
   return (
     <section className="space-y-3 border-t pt-3">
       <div className="flex justify-between items-center">
@@ -215,20 +250,15 @@ function Results({ data, archive }: { data: Preview; archive: boolean }) {
       <p role="status" className={data.state === 'blocked' ? 'text-amber-900 font-medium' : 'text-slate-700'}>
         {status[data.state]} No changes saved.
       </p>
-      {production && data.approvalId && !data.ticket && (
+      {production && data.approvalValue && !data.ticket && (
         <details className="rounded-md border bg-white p-3">
           <summary className="font-medium cursor-pointer">Production approval for this file</summary>
           <p className="my-2">
-            After checking the report and verifying a restorable backup, the deployment owner can set
-            COMPACT_PRODUCTION_APPROVAL to this value. Preview the same file again after publishing.
+            After checking the report and backup, copy this value into the production secret{' '}
+            <code>COMPACT_PRODUCTION_APPROVAL</code>. Republish and preview the same file again.
+            This approval stays valid for this file and destination across republishes. Remove it after import.
           </p>
-          <Input
-            aria-label="Approval value for this file"
-            readOnly
-            onFocus={(e) => e.currentTarget.select()}
-            className="font-mono text-xs"
-            value={'backup-verified-' + data.approvalId}
-          />
+          <ApprovalValue value={data.approvalValue} />
         </details>
       )}
       {'countries' in data ? (

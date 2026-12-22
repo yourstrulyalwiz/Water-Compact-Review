@@ -201,7 +201,6 @@ router.post(
     }
     const digest = hash(bytes).toString('hex');
     const live = target && liveApproval(target, compact ? 'compact' : 'dates', scope, country, digest);
-    if (live) req.log?.info({ approvalInputs: live.inputs }, 'compact import approval inputs');
     const writable = (live ? live.enabled : config.writes) && (!compact || config.archive);
     const session = req.get('Authorization') || '';
     const binding = hash(
@@ -299,8 +298,12 @@ router.post(
         return;
       }
       if (!apply && live && result.state === 'ready') {
-        result.approvalId = live.approvalId;
-        if (writable) result.ticket = liveTicket(live.approvalId, session);
+        if (writable) {
+          result.ticket = liveTicket(live.approvalId, session);
+        } else if ((!compact || config.archive) && live.issue) {
+          result.approvalValue = live.approvalValue;
+          result.approvalIssue = live.issue;
+        }
       } else if (!apply && writable && result.state === 'ready') {
         result.ticket = randomUUID();
         if (previews.size >= 20) previews.delete(previews.keys().next().value!);
