@@ -201,6 +201,7 @@ router.post(
     }
     const digest = hash(bytes).toString('hex');
     const live = target && liveApproval(target, compact ? 'compact' : 'dates', scope, country, digest);
+    if (live) req.log?.info({ approvalInputs: live.inputs }, 'compact import approval inputs');
     const writable = (live ? live.enabled : config.writes) && (!compact || config.archive);
     const session = req.get('Authorization') || '';
     const binding = hash(

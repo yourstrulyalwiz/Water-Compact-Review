@@ -45,12 +45,28 @@ export function liveApproval(
     country,
     digest,
   ]);
+  // Short fingerprints only, so logs can show which input changed the approval
+  // value between publishes without recording the inputs or the value itself.
+  const short = (part: unknown) => sign(['compact-diagnostic-v1', part]).slice(0, 8);
+  const inputs = {
+    repl: short(env.REPL_ID),
+    databaseHost: short(url.hostname),
+    databasePort: short(url.port),
+    database: short(target.db),
+    dataset: short(target.dataset),
+    signingSecret: short('signing-secret'),
+    file: digest.slice(0, 8),
+    kind,
+    scope,
+    country,
+    approval: approvalId.slice(0, 8),
+  };
   const enabled =
     env.NODE_ENV === 'production' &&
     env.REPLIT_DEPLOYMENT === '1' &&
     !!target.dataset &&
     env.COMPACT_PRODUCTION_APPROVAL === 'backup-verified-' + approvalId;
-  return { approvalId, enabled };
+  return { approvalId, enabled, inputs };
 }
 
 // A second request can be served by a different autoscale instance. The
