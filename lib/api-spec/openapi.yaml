@@ -454,7 +454,7 @@ paths:
         "404":
           description: Candidate not found
         "409":
-          description: Assessment revision is stale
+          description: Dataset or assessment changed, or the submission ID was already used for another review
 
   /reviewers/authenticate:
     post:
@@ -643,6 +643,25 @@ paths:
           description: UTF-8 CSV
           content:
             text/csv: { schema: { type: string } }
+  /export/review-history.json:
+    get:
+      operationId: exportReviewHistoryJson
+      tags: [reviews]
+      summary: Back up the active dataset's review events with exact comments and UTC timestamps
+      responses:
+        "200":
+          description: Ordered events including earlier revisions and superseded opinions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [format, dataset_id, events]
+                properties:
+                  format: { type: string, enum: [review-history-v1] }
+                  dataset_id: { type: string }
+                  events:
+                    type: array
+                    items: { $ref: "#/components/schemas/ReviewEvent" }
   /export/evidence.csv:
     get:
       operationId: exportEvidenceCsv
@@ -1202,6 +1221,11 @@ components:
       type: object
       required: [stage, decision, expected_assessment_revision]
       properties:
+        request_id:
+          type: string
+          format: uuid
+          description: UUID v4 for this submission. Reuse only for identical retries. Returned as event_id.
+        expected_dataset_id: { type: string }
         stage: { type: string, enum: [Global, Regional] }
         decision:
           type: string
@@ -1214,6 +1238,7 @@ components:
       required: [event_id, candidate_id, stage, decision, assessment_revision, created_at]
       properties:
         event_id: { type: string }
+        dataset_id: { type: string }
         candidate_id: { type: string }
         reviewer_id: { type: string }
         reviewer_name: { type: string }
@@ -1226,8 +1251,9 @@ components:
 
     ReviewEventsResponse:
       type: object
-      required: [events, has_unresolved_disagreement]
+      required: [dataset_id, events, has_unresolved_disagreement]
       properties:
+        dataset_id: { type: string }
         events:
           type: array
           items: { $ref: "#/components/schemas/ReviewEvent" }

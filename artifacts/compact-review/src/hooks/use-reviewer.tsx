@@ -40,6 +40,7 @@ export function useReviewer() {
   const renewSession = async (identity: ReviewerIdentity): Promise<ReviewerIdentity> => {
     const response = await fetch('/api/reviewers/authenticate', {
       method: 'POST',
+      signal: AbortSignal.timeout(15000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ display_name: identity.display_name }),
     });

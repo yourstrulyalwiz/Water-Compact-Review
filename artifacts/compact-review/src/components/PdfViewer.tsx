@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import type { Rectangle } from '@workspace/api-client-react';
 
@@ -7,7 +7,13 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   import.meta.url
 ).href;
 
+// One in-memory entry, scoped to this workspace. Never put private PDFs in
+// persistent browser storage or reuse them with a different recorded checksum.
+export type VerifiedPdf = { id: string; sha256: string; bytes: ArrayBuffer };
+
 interface PdfViewerProps {
+  cache: { current: VerifiedPdf | null };
+  evidenceId: string;
   documentId: string;
   documentSha256: string;
   matchedPage: number;
@@ -18,7 +24,7 @@ interface PdfViewerProps {
 
 type Verification = 'loading' | 'verified' | 'failed';
 
-export function PdfViewer({ documentId, documentSha256, matchedPage, rectangles, anchorRole, pageRotation = 0 }: PdfViewerProps) {
+export function PdfViewer({ cache, evidenceId, documentId, documentSha256, matchedPage, rectangles, anchorRole, pageRotation = 0 }: PdfViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const pdfRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
@@ -28,7 +34,7 @@ export function PdfViewer({ documentId, documentSha256, matchedPage, rectangles,
   const [error, setError] = useState<string | null>(null);
   const [scale, setScale] = useState(1.5);
   const [currentPage, setCurrentPage] = useState(matchedPage || 1);
-  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0, page: 0 });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -39,8 +45,7 @@ export function PdfViewer({ documentId, documentSha256, matchedPage, rectangles,
     pdfRef.current?.destroy();
     pdfRef.current = null;
     setPdfDoc(null);
-    setCurrentPage(matchedPage || 1);
-    setCanvasSize({ width: 0, height: 0 });
+    setCanvasSize({ width: 0, height: 0, page: 0 });
     setVerification('loading');
     setVerificationMessage('Verifying source document…');
     setError(null);
@@ -55,20 +60,26 @@ export function PdfViewer({ documentId, documentSha256, matchedPage, rectangles,
         if (!/^[a-f0-9]{64}$/i.test(documentSha256 || '')) {
           throw new Error('Expected SHA-256 is missing or invalid. Source version cannot be verified; highlights are disabled.');
         }
-        const response = await fetch(`/api/documents/${encodeURIComponent(documentId)}/pdf`, { signal: controller.signal });
-        if (!response.ok) throw new Error(`Unable to fetch source PDF (${response.status} ${response.statusText}).`);
-        const bytes = await response.arrayBuffer();
-        if (!globalThis.crypto?.subtle) throw new Error('This browser cannot verify SHA-256. Source highlights are disabled.');
-        const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-        const actualHash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-        if (actualHash.toLowerCase() !== documentSha256.toLowerCase()) {
-          throw new Error(`Source PDF SHA-256 mismatch (received ${actualHash}). Highlights are disabled.`);
+        let stored = cache.current;
+        if (stored?.id !== documentId || stored.sha256 !== documentSha256) {
+          cache.current = null;
+          const response = await fetch(`/api/documents/${encodeURIComponent(documentId)}/pdf`, { signal: controller.signal });
+          if (!response.ok) throw new Error(`Unable to fetch source PDF (${response.status} ${response.statusText}).`);
+          const bytes = await response.arrayBuffer();
+          if (!globalThis.crypto?.subtle) throw new Error('This browser cannot verify SHA-256. Source highlights are disabled.');
+          const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+          const actualHash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+          if (actualHash.toLowerCase() !== documentSha256.toLowerCase()) {
+            throw new Error(`Source PDF SHA-256 mismatch (received ${actualHash}). Highlights are disabled.`);
+          }
+          if (!active) return;
+          stored = { id: documentId, sha256: documentSha256, bytes };
+          cache.current = stored;
         }
-        if (!active) return;
         setVerification('verified');
         setVerificationMessage('PDF bytes match the recorded SHA-256.');
         // PDF.js may transfer/detach its input buffer, so pass it a copy after hashing.
-        loadingTask = pdfjsLib.getDocument({ data: bytes.slice(0) });
+        loadingTask = pdfjsLib.getDocument({ data: stored.bytes.slice(0) });
         const pdf = await loadingTask.promise;
         if (!active) {
           await pdf.destroy();
@@ -97,11 +108,11 @@ export function PdfViewer({ documentId, documentSha256, matchedPage, rectangles,
         pdfRef.current = null;
       } else if (loadingTask) void loadingTask.destroy();
     };
-  }, [documentId, documentSha256, matchedPage]);
+  }, [cache, documentId, documentSha256]);
 
-  useEffect(() => {
-    if (matchedPage) setCurrentPage(matchedPage);
-  }, [matchedPage]);
+  useLayoutEffect(() => {
+    setCurrentPage(matchedPage || 1);
+  }, [documentId, evidenceId, matchedPage]);
 
   useEffect(() => {
     let active = true;
@@ -120,13 +131,13 @@ export function PdfViewer({ documentId, documentSha256, matchedPage, rectangles,
         canvas.height = Math.floor(viewport.height * outputScale);
         canvas.style.width = `${Math.floor(viewport.width)}px`;
         canvas.style.height = `${Math.floor(viewport.height)}px`;
-        setCanvasSize({ width: Math.floor(viewport.width), height: Math.floor(viewport.height) });
         renderTask = page.render({
           canvasContext: context,
           transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined,
           viewport,
         });
         await renderTask.promise;
+        if (active) setCanvasSize({ width: Math.floor(viewport.width), height: Math.floor(viewport.height), page: currentPage });
       } catch (err) {
         if (err instanceof Error && err.name === 'RenderingCancelledException') return;
         if (active) setError(err instanceof Error ? err.message : 'Unable to render PDF page.');
@@ -165,7 +176,7 @@ export function PdfViewer({ documentId, documentSha256, matchedPage, rectangles,
     <div className="flex-1 overflow-auto p-4 flex justify-center bg-slate-200/50">
       {loading ? <div className="flex items-center justify-center h-full"><span className="text-sm text-slate-500">Loading and verifying document…</span></div> : error ? <div className="flex items-center justify-center h-full text-amber-800 text-xs text-center max-w-md">{error}</div> : <div className="relative shadow-lg bg-white" style={{ width: 'max-content', height: 'max-content' }}>
         <canvas ref={canvasRef} className="block max-w-none" />
-        {verification === 'verified' && pageRotation % 360 === 0 && currentPage === matchedPage && canvasSize.width > 0 && rectangles?.map(rect => {
+        {verification === 'verified' && pageRotation % 360 === 0 && currentPage === matchedPage && canvasSize.page === currentPage && canvasSize.width > 0 && rectangles?.map(rect => {
           const raw = rect as Rectangle & Record<string, any>;
           const x0 = Number(raw.x0_normalized ?? raw.X0_Normalized);
           const y0 = Number(raw.y0_normalized ?? raw.Y0_Normalized);

@@ -27,6 +27,8 @@ export * from './exportFinalApprovedCsvTargetDateStatus';
 export * from './exportMasterCsvParams';
 export * from './exportMasterCsvSchema';
 export * from './exportMasterCsvTargetDateStatus';
+export * from './exportReviewHistoryJson200';
+export * from './exportReviewHistoryJson200Format';
 export * from './finalizationInput';
 export * from './finalizationInputFinalStatus';
 export * from './healthStatus';

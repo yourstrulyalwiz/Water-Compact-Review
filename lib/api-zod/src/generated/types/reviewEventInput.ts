@@ -9,6 +9,9 @@ import type { ReviewEventInputDecision } from './reviewEventInputDecision';
 import type { ReviewEventInputStage } from './reviewEventInputStage';
 
 export interface ReviewEventInput {
+  /** UUID v4 for this submission. Reuse only for identical retries. Returned as event_id. */
+  request_id?: string;
+  expected_dataset_id?: string;
   stage: ReviewEventInputStage;
   decision: ReviewEventInputDecision;
   /** @nullable */

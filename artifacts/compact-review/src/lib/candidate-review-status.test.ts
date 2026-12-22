@@ -105,3 +105,23 @@ test('marker renders accessible labels and shows completion only for a saved opi
     assert.match(html, /max-w-full/);
   }
 });
+
+test('four pages are assembled in order and inconsistent responses never replace the queue', async () => {
+  const rows = Array.from({ length: 1886 }, (_, n) => ({ candidate_id: 'action-' + n }));
+  const load = (fault = '') => loadAllCandidates(async url => {
+    const page = Number(new URL(url, 'http://fixture').searchParams.get('page'));
+    // The last page completes before the second and third.
+    if (page === 2 || page === 3) await new Promise(resolve => setTimeout(resolve, 5));
+    const candidates = rows.slice((page - 1) * 500, page * 500);
+    const response = { candidates, page, total: rows.length, limit: 500, dataset_id: 'review' };
+    if (page === 3) {
+      if (fault === 'mix') response.dataset_id = 'different';
+      if (fault === 'short') candidates.pop();
+      if (fault === 'duplicate') candidates[0] = rows[0]!;
+      if (fault === 'network') throw new Error('network');
+    }
+    return response;
+  });
+  assert.deepEqual((await load()).candidates, rows);
+  for (const fault of ['mix', 'short', 'duplicate', 'network']) await assert.rejects(load(fault));
+});

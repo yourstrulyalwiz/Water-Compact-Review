@@ -8,6 +8,7 @@
 
 export interface ReviewEvent {
   event_id: string;
+  dataset_id?: string;
   candidate_id: string;
   reviewer_id?: string;
   reviewer_name?: string;

@@ -345,6 +345,11 @@ test('upgrade, history, API exports, rollback, immutable reviews and optional fu
   assert.equal(detail.baseline.target_date, null);
   assert.equal(detail.assessment_revision, 2);
   assert.equal(detail.count_in_final_reform_total, 1);
+  assert.equal((await get('/stats')).count_in_final_reform_total, 1);
+  const page = await get('/candidates', {}, { page: '1', limit: '1' });
+  assert.equal(page.candidates.length, 1);
+  assert.equal(page.total, (await get('/stats')).total_candidates);
+  assert.equal((await get('/candidates', {}, { page: '9999' })).candidates.length, 0);
   assert.equal(detail.review_events[0].comment, 'Keep comment');
   assert.equal(await get(csv, {}, { schema: 'v5' }), legacy);
   for (const output of [await get(csv), await get('/export/final-approved.csv')]) {

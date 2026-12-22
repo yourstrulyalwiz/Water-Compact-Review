@@ -210,7 +210,20 @@ async function hasTimingView() {
   return result.rows[0].ready === true;
 }
 
-async function loadCandidates(id: string, candidateId?: string, timingReady?: boolean) {
+interface CandidatePage {
+  offset: number;
+  limit: number;
+  country: string | null;
+}
+
+const pageSource = `FROM compact_v5.candidate_baselines
+                    WHERE dataset_id=$1 AND ($2::text IS NULL OR country_code=$2)`;
+
+async function loadCandidates(id: string, candidateId?: string, timingReady?: boolean, page?: CandidatePage) {
+  // Limit the baseline rows BEFORE joining evidence, QA, timing and review data.
+  const source = page
+    ? `(SELECT * ${pageSource} ORDER BY candidate_id LIMIT $3 OFFSET $4)`
+    : "compact_v5.candidate_baselines";
   const timing = timingReady ?? await hasTimingView();
   const timingJoin = timing ? `LEFT JOIN compact_v5.current_target_dates td
     ON td.dataset_id=b.dataset_id AND td.candidate_id=b.candidate_id
@@ -221,7 +234,7 @@ async function loadCandidates(id: string, candidateId?: string, timingReady?: bo
              a.created_at AS assessment_created_at,
              f.final_status, f.survivor_candidate_id, qa.qa_checks,
              COALESCE(evid.evidence_search_text, '') AS evidence_search_text
-     FROM compact_v5.candidate_baselines b
+     FROM ${source} b
      LEFT JOIN LATERAL (
        SELECT a.*
        FROM compact_v5.candidate_assessments a
@@ -253,7 +266,7 @@ async function loadCandidates(id: string, candidateId?: string, timingReady?: bo
      ) evid ON TRUE
      WHERE b.dataset_id = $1 ${candidateId === undefined ? "" : "AND b.candidate_id=$2"}
      ORDER BY b.candidate_id`,
-    candidateId === undefined ? [id] : [id, candidateId],
+    page ? [id, page.country, page.limit, page.offset] : candidateId === undefined ? [id] : [id, candidateId],
   );
   const workflows = await candidateWorkflows(
     id,
@@ -305,6 +318,7 @@ async function loadCandidates(id: string, candidateId?: string, timingReady?: bo
         candidate_id: row.candidate_id,
         candidate_stream: assessment.candidate_stream,
         country: row.country_code ?? row.country ?? baseline.country,
+        country_name: row.country ?? baseline.country,
         baseline,
         source_row: sourceRow,
         current_assessment: assessment,
@@ -333,27 +347,57 @@ router.get("/candidates", async (req: any, res): Promise<void> => {
     res.status(400).json({ error: invalidFilter });
     return;
   }
-  let rows = await loadCandidates(id);
-  rows = applyFilters(rows, q);
   const page = Math.max(1, Number.parseInt(q.page ?? "1", 10) || 1);
   const limit = Math.min(500, Math.max(1, Number.parseInt(q.limit ?? "50", 10) || 50));
-  const slice = rows.slice((page - 1) * limit, page * limit).map((row) => {
-    const {
-      raw_row: _rawRow,
-      source_row: _sourceRow,
-      assessment_data: _assessmentData,
-      current_assessment: _currentAssessment,
-      baseline,
-      ...rest
-    } = row;
-    return {
-      ...rest,
-      baseline: { candidate_stream: baseline?.candidate_stream ?? row.candidate_stream },
-    };
-  });
+  const offset = (page - 1) * limit;
+  if (!Number.isSafeInteger(offset)) {
+    res.status(400).json({ error: "Invalid page number" });
+    return;
+  }
+  let rows;
+  let total: number;
+  // Workspace pages and country requests need only baseline predicates. Keep
+  // revision-dependent filters and evidence search ahead of slicing elsewhere.
+  if (Object.keys(q).every(key => ["page", "limit", "country"].includes(key))) {
+    const country = q.country || null;
+    const [items, count] = await Promise.all([
+      loadCandidates(id, undefined, undefined, { offset, limit, country }),
+      pool.query(`SELECT count(*)::int AS total ${pageSource}`, [id, country]),
+    ]);
+    rows = items;
+    total = count.rows[0].total;
+  } else {
+    const filtered = applyFilters(await loadCandidates(id), q);
+    rows = filtered.slice(offset, offset + limit);
+    total = filtered.length;
+  }
+  const slice = rows.map((row) => ({
+    ...Object.fromEntries(V51_FIELDS.map(([, key]) => [key, row[key]])),
+    dataset_id: id,
+    candidate_id: row.candidate_id,
+    country_code: row.country_code,
+    country_name: row.country_name,
+    assessment_revision: row.assessment_revision,
+    assessment_created_at: row.assessment_created_at,
+    author_id: row.author_id,
+    change_reason: row.change_reason,
+    created_by: row.created_by,
+    created_at: row.created_at,
+    originating_analysis_version_id: row.originating_analysis_version_id,
+    imported_batch_id: row.imported_batch_id,
+    survivor_candidate_id: row.survivor_candidate_id,
+    timing_revision: row.timing_revision,
+    timing_display_status: row.timing_display_status,
+    evidence_search_text: row.evidence_search_text,
+    has_unresolved_disagreement: row.has_unresolved_disagreement,
+    latest_global_opinions: row.latest_global_opinions,
+    qa_sample: row.qa_sample,
+    qa_checks: row.qa_checks,
+    baseline: { candidate_stream: row.baseline.candidate_stream },
+  }));
   res.json({
     candidates: slice,
-    total: rows.length,
+    total,
     page,
     limit,
     dataset_id: id,
@@ -419,7 +463,9 @@ router.get("/candidates/:candidateId/reviews", async (req: any, res): Promise<vo
   const workflow = assessment
     ? await candidateWorkflow(id, candidateId, Number(assessment.assessment_revision))
     : null;
+  res.setHeader("Cache-Control", "no-store");
   res.json({
+    dataset_id: id,
     events: result.rows,
     has_unresolved_disagreement: workflow?.unresolvedDisagreement ?? false,
   });
@@ -434,7 +480,19 @@ router.post("/candidates/:candidateId/reviews", async (req: any, res): Promise<v
     res.status(401).json({ error: "A valid prototype reviewer token is required" });
     return;
   }
-  const { stage, decision, comment, expected_assessment_revision: expected } = req.body ?? {};
+  const {
+    stage, decision, comment, expected_assessment_revision: expected,
+    request_id: requestId, expected_dataset_id: expectedDataset,
+  } = req.body ?? {};
+  if (expectedDataset !== undefined && expectedDataset !== id) {
+    res.status(409).json({ error: "Active dataset changed. Reload before reviewing." });
+    return;
+  }
+  if (requestId !== undefined && (typeof requestId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) {
+    res.status(400).json({ error: "request_id must be a UUID v4" });
+    return;
+  }
   if (
     !Number.isInteger(expected) ||
     !["Global", "Regional"].includes(stage) ||
@@ -448,10 +506,31 @@ router.post("/candidates/:candidateId/reviews", async (req: any, res): Promise<v
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    await client.query("SET LOCAL lock_timeout = '5s'");
     await client.query(
       "SELECT candidate_id FROM compact_v5.candidate_baselines WHERE dataset_id = $1 AND candidate_id = $2 FOR UPDATE",
       [id, candidateId],
     );
+    // The existing UUID primary key is the receipt for one user intent. Under the
+    // same candidate lock a retry can recover a committed response, even if the
+    // assessment has since changed. Never return a different reviewer's event.
+    if (requestId) {
+      const previous = await client.query(
+        `SELECT e.review_event_id AS event_id, e.candidate_id, e.reviewer_id,
+                r.display_name AS reviewer_name, e.stage, e.decision, e.comment,
+                e.assessment_revision, e.created_at, false AS identity_verified
+         FROM compact_v5.review_events e JOIN public.reviewers r USING (reviewer_id)
+         WHERE e.review_event_id=$1 AND e.dataset_id=$2 AND e.candidate_id=$3
+           AND e.reviewer_id=$4 AND e.assessment_revision=$5 AND e.stage=$6
+           AND e.decision=$7 AND e.comment IS NOT DISTINCT FROM $8::text`,
+        [requestId, id, candidateId, reviewerId, expected, stage, decision, comment ?? null],
+      );
+      if (previous.rows[0]) {
+        await client.query("COMMIT");
+        res.status(201).json(previous.rows[0]);
+        return;
+      }
+    }
     const assessment = await client.query(
       `SELECT assessment_revision FROM compact_v5.candidate_assessments
        WHERE dataset_id = $1 AND candidate_id = $2 ORDER BY assessment_revision DESC LIMIT 1`,
@@ -470,16 +549,22 @@ router.post("/candidates/:candidateId/reviews", async (req: any, res): Promise<v
     const inserted = await client.query(
       `WITH inserted AS (
          INSERT INTO compact_v5.review_events
-           (dataset_id, candidate_id, reviewer_id, stage, decision, comment, assessment_revision)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+           (dataset_id, candidate_id, reviewer_id, stage, decision, comment, assessment_revision, review_event_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::uuid, gen_random_uuid()))
+         ON CONFLICT (review_event_id) DO NOTHING
          RETURNING review_event_id, candidate_id, reviewer_id, stage, decision, comment, assessment_revision, created_at
        )
        SELECT i.review_event_id AS event_id, i.candidate_id, i.reviewer_id,
               r.display_name AS reviewer_name, i.stage, i.decision, i.comment,
               i.assessment_revision, i.created_at, false AS identity_verified
        FROM inserted i JOIN public.reviewers r ON r.reviewer_id = i.reviewer_id`,
-      [id, candidateId, reviewerId, stage, decision, comment ?? null, expected],
+      [id, candidateId, reviewerId, stage, decision, comment ?? null, expected, requestId ?? null],
     );
+    if (!inserted.rows[0]) {
+      await client.query("ROLLBACK");
+      res.status(409).json({ error: "This submission ID was already used for a different review." });
+      return;
+    }
     await client.query("COMMIT");
     res.status(201).json(inserted.rows[0]);
   } catch (error) {
@@ -773,7 +858,30 @@ router.get("/anchors/:anchorId", (_req, res): void => {
 router.get("/stats", async (req: any, res): Promise<void> => {
   const id = datasetId(req);
   if (!id) return;
-  const candidates = await loadCandidates(id);
+  // No evidence, date, QA, or source JSON is needed for the counters.
+  // Keep the same latest-revision and final approval rules as the detail route.
+  const { rows: candidates } = await pool.query(
+    `SELECT b.candidate_id, b.country_code AS country,
+            COALESCE(a.candidate_stream, b.candidate_stream) AS candidate_stream,
+            a.assessment_revision, a.cluster_role, a.c1_explicit_commitment,
+            a.c2_discrete_actionable_mechanism, a.c3_system_change,
+            a.c4_not_merely_implementation, a.c5_distinct_reform_action,
+            a.c6_trackable_monitorable, COALESCE(f.final_status, 'Pending') AS final_status
+     FROM compact_v5.candidate_baselines b
+     LEFT JOIN LATERAL (
+       SELECT * FROM compact_v5.candidate_assessments
+       WHERE dataset_id=b.dataset_id AND candidate_id=b.candidate_id
+       ORDER BY assessment_revision DESC LIMIT 1
+     ) a ON TRUE
+     LEFT JOIN LATERAL (
+       SELECT final_status FROM compact_v5.finalizations
+       WHERE dataset_id=b.dataset_id AND candidate_id=b.candidate_id
+         AND assessment_revision=a.assessment_revision
+       ORDER BY created_at DESC, finalization_id DESC LIMIT 1
+     ) f ON TRUE
+     WHERE b.dataset_id=$1 ORDER BY b.candidate_id`, [id],
+  );
+  const finalized = candidates.filter(row => row.final_status === "Approved Reform");
   const by = (field: (r: any) => unknown) => {
     const counts = new Map<string, number>();
     for (const row of candidates) {
@@ -782,12 +890,20 @@ router.get("/stats", async (req: any, res): Promise<void> => {
     }
     return [...counts].map(([key, count]) => ({ key, count }));
   };
-  const [documents, evidence, relationships, approved] = await Promise.all([
+  const [documents, evidence, relationships, workflows] = await Promise.all([
     pool.query("SELECT COUNT(*)::int count FROM compact_v5.documents WHERE dataset_id = $1", [id]),
     pool.query("SELECT COUNT(*)::int count FROM compact_v5.evidence WHERE dataset_id = $1", [id]),
     pool.query("SELECT COUNT(*)::int count FROM compact_v5.relationships WHERE dataset_id = $1", [id]),
-    Promise.resolve(candidates.filter((r) => r.count_in_final_reform_total === 1).length),
+    candidateWorkflows(id, finalized.map(row => ({
+      candidateId: row.candidate_id, revision: row.assessment_revision,
+    }))),
   ]);
+  const approved = finalized.filter(row => finalCountGate({
+    ...workflows.get(row.candidate_id)!,
+    assessment: row,
+    finalStatus: row.final_status,
+    clusterRole: row.cluster_role,
+  })).length;
   res.json({
     dataset_id: id,
     total_candidates: candidates.length,
@@ -997,34 +1113,31 @@ async function exportCandidates(req: any, res: any, finalOnly: boolean) {
 router.get("/export/master.csv", async (req: any, res) => exportCandidates(req, res, false));
 router.get("/export/final-approved.csv", async (req: any, res) => exportCandidates(req, res, true));
 
-router.get("/export/review-history.csv", async (req: any, res): Promise<void> => {
+router.get(["/export/review-history.csv", "/export/decisions.csv", "/export/review-history.json"], async (req, res): Promise<void> => {
   const id = datasetId(req);
   if (!id) return;
+  const backup = req.path.endsWith(".json");
+  // A transfer must preserve the exact stored comment and sub-millisecond
+  // timestamp. Spreadsheet escaping is useful only in the CSV download.
+  const createdAt = backup
+    ? `to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+    : "e.created_at";
   const result = await pool.query(
     `SELECT e.review_event_id AS event_id, e.dataset_id, e.candidate_id, e.reviewer_id,
-            r.display_name AS reviewer_name, e.stage, e.decision, e.comment, e.assessment_revision, e.created_at
+            r.display_name AS reviewer_name, e.stage, e.decision, e.comment, e.assessment_revision,
+            ${createdAt} AS created_at
      FROM compact_v5.review_events e
      JOIN public.reviewers r ON r.reviewer_id = e.reviewer_id
-     WHERE e.dataset_id = $1 ORDER BY e.created_at, event_id`,
-    [id],
+     WHERE e.dataset_id = $1 ORDER BY e.created_at, event_id`, [id],
   );
+  if (backup) {
+    res.setHeader("Cache-Control", "no-store");
+    res.attachment("review-history.json").json({ format: "review-history-v1", dataset_id: id, events: result.rows });
+    return;
+  }
   const headers = ["event_id", "dataset_id", "candidate_id", "reviewer_id", "reviewer_name", "stage", "decision", "comment", "assessment_revision", "created_at"];
-  csv(result.rows.map((row) => headers.map((key) => row[key])), headers, "review-history.csv", res);
-});
-
-router.get("/export/decisions.csv", async (req: any, res): Promise<void> => {
-  const id = datasetId(req);
-  if (!id) return;
-  const result = await pool.query(
-    `SELECT e.review_event_id AS event_id, e.dataset_id, e.candidate_id, e.reviewer_id,
-            r.display_name AS reviewer_name, e.stage, e.decision, e.comment, e.assessment_revision, e.created_at
-     FROM compact_v5.review_events e
-     JOIN public.reviewers r ON r.reviewer_id = e.reviewer_id
-     WHERE e.dataset_id = $1 ORDER BY e.created_at, event_id`,
-    [id],
-  );
-  const headers = ["event_id", "dataset_id", "candidate_id", "reviewer_id", "reviewer_name", "stage", "decision", "comment", "assessment_revision", "created_at"];
-  csv(result.rows.map((row) => headers.map((key) => row[key])), headers, "decisions.csv", res);
+  const filename = req.path.endsWith("decisions.csv") ? "decisions.csv" : "review-history.csv";
+  csv(result.rows.map((row) => headers.map((key) => row[key])), headers, filename, res);
 });
 
 router.get("/export/evidence.csv", async (req: any, res): Promise<void> => {

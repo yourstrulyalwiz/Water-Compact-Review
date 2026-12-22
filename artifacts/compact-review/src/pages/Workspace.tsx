@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { useLocation, useSearch } from 'wouter';
 import { AlertTriangle, ChevronLeft, ChevronRight, Download, FileSignature, FileText, Filter, Search, User } from 'lucide-react';
-import { PdfViewer } from '@/components/PdfViewer';
+import { PdfViewer, type VerifiedPdf } from '@/components/PdfViewer';
 import { ReviewerModal } from '@/components/ReviewerModal';
 import { ReviewDecisionForm } from '@/components/ReviewDecisionForm';
 import { CandidateReviewStatus } from '@/components/CandidateReviewStatus';
@@ -57,7 +57,7 @@ const text = (v: unknown) => v === null || v === undefined || v === '' ? 'Not pr
 const getCandidateId = (c: AnyRecord) => val(c, 'candidate_id', 'Candidate_ID', 'id');
 const getStream = (c: AnyRecord) => val(c, 'effective_stream', 'stream', 'Candidate_Stream_Label') || val(c?.current_assessment, 'effective_stream') || val(c, 'candidate_stream', 'Candidate_Stream');
 const getBaselineStream = (c: AnyRecord) => val(c?.baseline, 'candidate_stream', 'Candidate_Stream') || val(c, 'baseline_stream', 'Baseline_Stream', 'candidate_stream', 'Candidate_Stream');
-const getCountry = (c: AnyRecord) => val(c, 'country', 'country_name', 'Country');
+const getCountry = (c: AnyRecord) => val(c, 'country_name', 'country', 'Country');
 const countryCode = (c: AnyRecord) => val(c, 'country_code', 'Country_Code') || COUNTRIES.find(x => x.name === getCountry(c) || x.code === getCountry(c))?.code || getCandidateId(c).slice(0, 3);
 const countryFullName = (c: AnyRecord) => getCountry(c) && !COUNTRIES.some(x => x.code === getCountry(c)) ? getCountry(c) : COUNTRIES.find(x => x.code === countryCode(c))?.name || getCountry(c);
 const titleOf = (c: AnyRecord) => val(c, 'reform_action_statement_english', 'standardized_candidate_reform_action', 'Reform_Action_Statement_English', 'candidate_action_english');
@@ -91,7 +91,7 @@ const criteriaPass = (c: AnyRecord) => {
   return CRITERIA.every((_, index) => getCriterion(c, index + 1) === true);
 };
 const hasIssue = (c: AnyRecord) => {
-  const flag = val(c, 'has_unresolved_issue', 'unresolved_issue_count');
+  const flag = val(c, 'has_unresolved_disagreement', 'has_unresolved_issue', 'unresolved_issue_count');
   return flag === true || flag === 1 || (typeof flag === 'string' && flag !== '' && flag !== '0' && flag.toLowerCase() !== 'false');
 };
 const isQaSample = (c: AnyRecord) => {
@@ -111,12 +111,15 @@ async function readJson<T>(url: string): Promise<T> {
 
 export default function Workspace() {
   const [location, setLocation] = useLocation();
-  const searchParams = new URLSearchParams(useSearch());
-  const selectedId = searchParams.get('id');
+  const query = useSearch();
+  const searchParams = useMemo(() => new URLSearchParams(query), [query]);
+  const requestedId = searchParams.get('id');
+  const initialId = useRef(requestedId);
+  const pdfCache = useRef<VerifiedPdf | null>(null);
   const { reviewer, login, logout, renewSession } = useReviewer();
   const [showReviewerModal, setShowReviewerModal] = useState(!reviewer);
   const [allCandidates, setAllCandidates] = useState<AnyRecord[]>([]);
-  const [detail, setDetail] = useState<AnyRecord | null>(null);
+  const [loadedDetail, setDetail] = useState<AnyRecord | null>(null);
   const [stats, setStats] = useState<AnyRecord | null>(null);
   const [datasetId, setDatasetId] = useState('');
   const [qaChecks, setQaChecks] = useState<AnyRecord[]>([]);
@@ -128,8 +131,8 @@ export default function Workspace() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [view, setView] = useState('All candidates');
-  const [filters, setFilters] = useState<Record<string, string>>({ country: 'All', stream: STREAMS[0], pillar: 'All', tier1: 'All', tier2: 'All', solution: 'All', cluster: 'All', global: 'All', regional: 'All', final: 'All', criterion: 'All', issue: 'All' });
+  const [view, setView] = useState('Review actions');
+  const [filters, setFilters] = useState<Record<string, string>>({ country: 'All', stream: 'All', pillar: 'All', tier1: 'All', tier2: 'All', solution: 'All', cluster: 'All', global: 'All', regional: 'All', final: 'All', criterion: 'All', issue: 'All' });
   const [showFilters, setShowFilters] = useState(false);
   const [tab, setTab] = useState('Action');
   const [importRevision, setImportRevision] = useState(0);
@@ -155,11 +158,13 @@ export default function Workspace() {
     // Keep the form, evidence, selected candidate, and scroll containers mounted.
     const request = (historyRequests.current[candidateId] ?? 0) + 1;
     historyRequests.current[candidateId] = request;
-    void readJson<{ events: ReviewEvent[]; has_unresolved_disagreement: boolean }>(
+    void readJson<{ dataset_id: string; events: ReviewEvent[]; has_unresolved_disagreement: boolean }>(
       `/api/candidates/${encodeURIComponent(candidateId)}/reviews`,
     ).then(history => {
       if (historyRequests.current[candidateId] !== request) return;
-      if (!Array.isArray(history.events)) throw new Error('Invalid review history response');
+      if (history.dataset_id !== datasetId || !Array.isArray(history.events)) {
+        throw new Error('Invalid review history response');
+      }
       setDetail(current => {
         if (!current || getCandidateId(current) !== candidateId) return current;
         const events = new Map(history.events.map((event, index) => [reviewEventKey(event, index), event]));
@@ -191,7 +196,14 @@ export default function Workspace() {
     ]).then(([candidateResponse, statsResponse, qaResponse]) => {
       if (!alive) return;
       const candidateRows = Array.isArray(candidateResponse) ? candidateResponse : candidateResponse?.candidates ?? candidateResponse?.items ?? [];
-      setAllCandidates(candidateRows.map(flattenCandidate));
+      const rows = candidateRows.map(flattenCandidate);
+      // A direct link to a screened-out candidate must still open in All candidates.
+      if (initialId.current && rows.some((row: AnyRecord) =>
+        getCandidateId(row) === initialId.current && getStream(row) === STREAMS[2])) {
+        setView('All candidates');
+      }
+      initialId.current = null;
+      setAllCandidates(rows);
       setStats(statsResponse);
       setDatasetId(candidateResponse?.dataset_id || '');
       setQaChecks(Array.isArray(qaResponse) ? qaResponse : []);
@@ -232,7 +244,7 @@ export default function Workspace() {
       if (filters.issue === 'Yes' && !hasIssue(c)) return false;
       if (filters.issue === 'No' && hasIssue(c)) return false;
       if (normalized) {
-        const searchable = [id, titleOf(c), sourceExcerpt(c), val(c, 'reform_action_text_original_language', 'reform_action_statement_original', 'original_compact_text'), val(c, 'reform_action_text_english_translation', 'reform_action_statement_english'), val(c, 'llm_decision_rationale', 'decision_rationale', 'rationale'), val(c, 'primary_pillar', 'water_security_pillar'), val(c, 'primary_tier1_reform_domain', 'reform_domain_tier_1', 'reform_type_tier_1'), val(c, 'tier2_reform_category', 'reform_domain_tier_2'), val(c, 'secondary_reform_domain_tags', 'Secondary_Reform_Domain_Tags'), val(c, 'primary_scalable_solution', 'Primary_Scalable_Solution'), val(c, 'additional_scalable_solutions', 'Additional_Scalable_Solutions'), val(c, 'evidence_text', 'evidence_search_text'), country].join(' ').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase();
+        const searchable = [id, titleOf(c), sourceExcerpt(c), val(c, 'reform_action_text_original_language', 'reform_action_statement_original', 'original_compact_text'), val(c, 'reform_action_text_english_translation', 'reform_action_statement_english'), val(c, 'llm_decision_rationale', 'decision_rationale', 'rationale'), val(c, 'primary_pillar', 'water_security_pillar'), val(c, 'primary_tier1_reform_domain', 'reform_domain_tier_1', 'reform_type_tier_1'), val(c, 'tier2_reform_category', 'reform_domain_tier_2'), val(c, 'secondary_reform_domain_tags', 'Secondary_Reform_Domain_Tags'), val(c, 'primary_scalable_solution', 'Primary_Scalable_Solution'), val(c, 'additional_scalable_solutions', 'Additional_Scalable_Solutions'), val(c, 'evidence_text', 'evidence_search_text'), country, countryCode(c)].join(' ').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase();
         const needle = normalized.normalize('NFD').replace(/\p{Diacritic}/gu, '');
         if (!searchable.includes(needle)) return false;
       }
@@ -243,21 +255,30 @@ export default function Workspace() {
     const observed = new Map<string, string>();
     for (const candidate of allCandidates) {
       const code = countryCode(candidate);
-      if (code) observed.set(code, COUNTRIES.find(c => c.code === code)?.name || getCountry(candidate) || code);
+      if (code && !observed.has(code)) {
+        const name = countryFullName(candidate);
+        observed.set(code, name && name !== code ? name + ' (' + code + ')' : code);
+      }
     }
-    return [...observed.entries()];
+    return [...observed.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   }, [allCandidates]);
 
-  useEffect(() => {
-    if (!selectedId && candidates.length) {
-      const params = new URLSearchParams(searchParams);
-      params.set('id', getCandidateId(candidates[0]));
-      setLocation(`${location}?${params.toString()}`);
-    }
-  }, [candidates, selectedId, location, searchParams, setLocation]);
+  // Gate the form during render, before effects run. A filtered-out URL,
+  // stale response or empty list must never leave an old action editable.
+  const selectedIndex = candidates.findIndex(c => getCandidateId(c) === requestedId);
+  const selectedId = !loading && selectedIndex >= 0 ? requestedId : null;
+  const detail = selectedId && loadedDetail && getCandidateId(loadedDetail) === selectedId ? loadedDetail : null;
 
   useEffect(() => {
-    if (!selectedId) { setDetail(null); setRelationships([]); setDocument(null); return; }
+    if (!loading && !requestedId && candidates.length) {
+      const params = new URLSearchParams(searchParams);
+      params.set('id', getCandidateId(candidates[0]));
+      setLocation(`${location}?${params.toString()}`, { replace: true });
+    }
+  }, [candidates, loading, requestedId, location, searchParams, setLocation]);
+
+  useEffect(() => {
+    if (!selectedId) { setDetailLoading(false); setDetail(null); setRelationships([]); setDocument(null); return; }
     let alive = true;
     setDetailLoading(true);
     setDetail(null);
@@ -267,6 +288,10 @@ export default function Workspace() {
     readJson<any>(`/api/candidates/${encodeURIComponent(selectedId)}`).then(d => {
       if (!alive) return;
       const candidateDetail = flattenCandidate(d?.candidate ?? d?.detail ?? d);
+      if (getCandidateId(candidateDetail) !== selectedId ||
+          (datasetId && candidateDetail.dataset_id && candidateDetail.dataset_id !== datasetId)) {
+        throw new Error('The selected action changed. Reload the reviewer.');
+      }
       setDetail(candidateDetail);
       // Opening a candidate also refreshes its personal progress for other sessions.
       setAllCandidates(current => current.map(candidate =>
@@ -283,12 +308,14 @@ export default function Workspace() {
     }).catch(e => alive && setError(e.message || 'Unable to load candidate details'))
       .finally(() => alive && setDetailLoading(false));
     return () => { alive = false; };
-  }, [selectedId, importRevision]);
+  }, [selectedId, datasetId, importRevision]);
 
   const reviews = Array.isArray(detail?.review_events) ? detail.review_events : Array.isArray(detail?.reviews) ? detail.reviews : Array.isArray(detail?.events) ? detail.events : [];
   const evidence = evidenceOf(detail);
   const activeEvidence = evidence.find((e: AnyRecord) => String(val(e, 'evidence_id', 'anchor_id', 'id')) === activeEvidenceId);
   const docId = val(activeEvidence, 'document_id', 'Document_ID');
+  const documentHash = val(document, 'sha256', 'SHA256', 'document_sha256');
+  const documentReady = !!document && val(document, 'document_id', 'Document_ID') === docId;
   useEffect(() => {
     if (!docId) { setDocument(null); return; }
     let alive = true;
@@ -303,7 +330,6 @@ export default function Workspace() {
     params.set('id', id);
     setLocation(`${location}?${params.toString()}`);
   };
-  const selectedIndex = candidates.findIndex(c => getCandidateId(c) === selectedId);
   const moveSelection = (delta: number) => {
     const next = candidates[selectedIndex + delta];
     if (next) selectCandidate(getCandidateId(next));
@@ -314,6 +340,7 @@ export default function Workspace() {
     ['Master candidate CSV', '/api/export/master.csv'],
     ['Final approved CSV', '/api/export/final-approved.csv'],
     ['Reviewer decisions & history CSV', '/api/export/review-history.csv'],
+    ['Review history backup (JSON)', '/api/export/review-history.json'],
     ['Evidence & provenance CSV', '/api/export/evidence.csv'],
   ];
   const exportData = (url: string) => {
@@ -361,11 +388,14 @@ export default function Workspace() {
         <Panel defaultSize={25} minSize={20} maxSize={35} className="flex flex-col bg-card relative">
           <div className="flex-none p-3 border-b space-y-3 bg-muted/20">
             <div className="flex items-center justify-between"><span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{candidates.length} matching · {allCandidates.length} loaded</span><div className="flex items-center gap-1"><button onClick={() => moveSelection(-1)} disabled={selectedIndex <= 0} className="p-1 rounded hover:bg-slate-200 disabled:opacity-30"><ChevronLeft className="w-4 h-4" /></button><span className="text-xs font-mono text-muted-foreground w-16 text-center">{selectedIndex >= 0 ? selectedIndex + 1 : 0} / {candidates.length}</span><button onClick={() => moveSelection(1)} disabled={selectedIndex >= candidates.length - 1} className="p-1 rounded hover:bg-slate-200 disabled:opacity-30"><ChevronRight className="w-4 h-4" /></button></div></div>
-            <div className="flex gap-1">{['All candidates', 'Review actions', `Final approved (${stats?.count_in_final_reform_total ?? '—'})`, `QA sample (${qaCandidateIds.size})`].map((label, index) => { const views = ['All candidates', 'Review actions', 'Final approved reforms', 'QA sample']; const value = views[index]; return <button key={value} onClick={() => setView(value)} className={cn('flex-1 rounded px-2 py-1.5 text-[10px] font-medium border', view === value ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 hover:bg-slate-50')}>{label}</button>; })}</div>
+            <div className="flex gap-1">{['All candidates', 'Review actions', `Final approved (${stats?.count_in_final_reform_total ?? '—'})`, `QA sample (${qaCandidateIds.size})`].map((label, index) => { const views = ['All candidates', 'Review actions', 'Final approved reforms', 'QA sample']; const value = views[index]; return <button key={value} onClick={() => {
+                  setView(value);
+                  if (value === 'Review actions') setFilters(current => ({ ...current, stream: 'All' }));
+                }} className={cn('flex-1 rounded px-2 py-1.5 text-[10px] font-medium border', view === value ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 hover:bg-slate-50')}>{label}</button>; })}</div>
             <div className="relative"><Search className="w-4 h-4 absolute left-2.5 top-2.5 text-muted-foreground" /><Input aria-label="Search candidates" placeholder="Search IDs, action text, evidence…" className="pl-8 h-9 text-xs" value={search} onChange={e => setSearch(e.target.value)} /></div>
             <div className="grid grid-cols-2 gap-2">
               <FilterSelect label="Country" value={filters.country} options={countryOptions.map(([code, name]) => [code, name] as const)} onChange={v => setFilters({ ...filters, country: v })} />
-              <FilterSelect label="Stream" value={filters.stream} options={STREAMS.map(s => [s, s] as const)} onChange={v => setFilters({ ...filters, stream: v })} />
+              <FilterSelect label="Stream" value={filters.stream} options={STREAMS.filter(s => view !== 'Review actions' || s !== STREAMS[2]).map(s => [s, s] as const)} onChange={v => setFilters({ ...filters, stream: v })} />
             </div>
             {showFilters && <div className="grid grid-cols-2 gap-2 pt-2 border-t">
               <FilterSelect label="Pillar" value={filters.pillar} options={distinct(['primary_pillar', 'water_security_pillar', 'Primary_Pillar']).map(x => [x, x] as const)} onChange={v => setFilters({ ...filters, pillar: v })} />
@@ -384,7 +414,7 @@ export default function Workspace() {
           <ScrollArea className="flex-1"><div className="flex flex-col">
             {loading ? <div className="p-4 text-sm text-muted-foreground text-center">Loading candidates…</div> : candidates.length === 0 ? <div className="p-4 text-sm text-muted-foreground text-center">No matching candidates</div> : candidates.map(c => {
               const id = getCandidateId(c); const isSelected = id === selectedId; const stream = getStream(c);
-              const issues = Boolean(val(c, 'has_unresolved_issue', 'unresolved_issue_count'));
+              const issues = hasIssue(c);
               return <button key={id} data-testid={`candidate-${id}`} onClick={() => selectCandidate(id)} className={cn('w-full text-left p-3 border-b border-border transition-colors hover:bg-slate-50', isSelected ? 'bg-slate-100 border-l-2 border-l-primary' : 'border-l-2 border-l-transparent')}>
                 <div className="flex justify-between items-start mb-1.5"><div className="flex items-center gap-1.5"><span className="font-mono text-xs font-semibold text-slate-700">{id}</span><Badge variant="outline" className="text-[10px] px-1 h-4">{countryCode(c)}</Badge>{issues && <AlertTriangle className="w-3 h-3 text-amber-500" />}</div><Badge variant="outline" className={cn('text-[9px] px-1 h-auto max-w-36 text-right', streamClass(stream))}>{stream || 'Stream unavailable'}</Badge></div>
                 <p className="text-xs text-foreground line-clamp-2 leading-relaxed mb-2 font-medium">{titleOf(c) || <><span className="text-slate-400 italic">Source excerpt · </span>{sourceExcerpt(c) || 'No action statement or excerpt available'}</>}</p>
@@ -396,7 +426,7 @@ export default function Workspace() {
         <PanelResizeHandle className="w-1 bg-border hover:bg-primary/50 transition-colors cursor-col-resize" />
         <Panel defaultSize={45} minSize={30} className="flex flex-col bg-slate-100 relative">
           {activeEvidence ? <><div className="flex-none p-2 border-b bg-white flex items-center overflow-x-auto gap-2 shadow-sm z-10"><span className="text-xs font-semibold text-muted-foreground uppercase ml-1 mr-2">Evidence</span>{evidence.map((e: AnyRecord) => { const eid = String(val(e, 'evidence_id', 'Evidence_ID', 'anchor_id', 'id')); return <button key={eid} onClick={() => setActiveEvidenceId(eid)} className={cn('px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap border', eid === activeEvidenceId ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50')}>{val(e, 'link_role', 'evidence_role', 'Evidence_Role', 'anchor_role', 'role') || 'Source evidence'} · p.{val(e, 'pdf_page', 'PDF_Page', 'page_number', 'matched_page') || '—'}</button>; })}</div>
-               <div className="flex-1 min-h-0 relative overflow-hidden flex flex-col">{document && activeEvidence ? <PdfViewer key={`${docId}-${activeEvidenceId}`} documentId={docId} documentSha256={val(document, 'sha256', 'SHA256', 'document_sha256')} matchedPage={Number(val(activeEvidence, 'pdf_page', 'PDF_Page', 'page_number', 'matched_page') || 1)} pageRotation={evidenceRotation(activeEvidence)} rectangles={val(activeEvidence, 'rectangles', 'evidence_rectangles') || []} anchorRole={val(activeEvidence, 'link_role', 'evidence_role', 'Evidence_Role', 'anchor_role', 'role')} /> : <div className="flex-1 flex items-center justify-center text-sm text-slate-500">{docId ? 'Loading source document…' : 'Document unavailable for this passage'}</div>}
+               <div className="flex-1 min-h-0 relative overflow-hidden flex flex-col">{documentReady && activeEvidence ? <PdfViewer key={`${docId}-${documentHash}`} documentId={docId} documentSha256={documentHash} evidenceId={activeEvidenceId} cache={pdfCache} matchedPage={Number(val(activeEvidence, 'pdf_page', 'PDF_Page', 'page_number', 'matched_page') || 1)} pageRotation={evidenceRotation(activeEvidence)} rectangles={val(activeEvidence, 'rectangles', 'evidence_rectangles') || []} anchorRole={val(activeEvidence, 'link_role', 'evidence_role', 'Evidence_Role', 'anchor_role', 'role')} /> : <div className="flex-1 flex items-center justify-center text-sm text-slate-500">{docId ? 'Loading source document…' : 'Document unavailable for this passage'}</div>}
               <div className="flex-none bg-white border-t p-4 max-h-[30vh] overflow-y-auto"><div className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">Source passage · {text(val(activeEvidence, 'location_status', 'Location_Status'))}</div><blockquote className="text-sm font-serif italic text-slate-700 border-l-4 border-amber-300 pl-4 py-1 leading-relaxed">{text(evidenceOriginal(activeEvidence))}</blockquote>{evidenceEnglish(activeEvidence) && evidenceEnglish(activeEvidence) !== evidenceOriginal(activeEvidence) && <p className="text-xs mt-3 text-slate-600"><b>English translation:</b> {evidenceEnglish(activeEvidence)}</p>}</div>
             </div></> : <div className="flex-1 flex items-center justify-center text-slate-400 text-sm bg-slate-50"><div className="text-center"><FileText className="w-12 h-12 mx-auto mb-3 opacity-20" /><p>No linked source passage is available.</p></div></div>}
         </Panel>
@@ -423,7 +453,12 @@ export default function Workspace() {
                   <Field label="Secondary domains" value={arrayText(val(detail, 'secondary_reform_domain_tags', 'additional_domain_tags', 'secondary_domains', 'Secondary_Reform_Domain_Tags'))} />
                   <Field label="Scalable solutions" value={arrayText([val(detail, 'primary_scalable_solution', 'Primary_Scalable_Solution'), ...tagValues(val(detail, 'additional_scalable_solutions', 'Additional_Scalable_Solutions'))])} />
                 </section>
-                {datasetId && <ReviewDecisionForm key={`${getCandidateId(detail)}-${reviewer?.reviewer_id || 'guest'}`} candidateId={String(getCandidateId(detail))} revision={Number(val(detail, 'assessment_revision', 'current_assessment_revision'))} reviewer={reviewer} reviews={reviews} onSelectReviewer={() => setShowReviewerModal(true)} onRenewSession={renewSession} onSaved={savedReview => recordSavedReview(String(getCandidateId(detail)), savedReview)} />}
+                {datasetId && selectedId && <ReviewDecisionForm
+                  key={JSON.stringify([datasetId, selectedId, reviewer?.reviewer_id, detail.assessment_revision])}
+                  datasetId={datasetId} candidateId={selectedId} revision={Number(detail.assessment_revision)}
+                  reviewer={reviewer} reviews={reviews} onSelectReviewer={() => setShowReviewerModal(true)}
+                  onRenewSession={renewSession} onSaved={savedReview => recordSavedReview(selectedId, savedReview)}
+                />}
                 <section><SectionTitle>Stage status · not configured</SectionTitle>
                   <p className="text-xs text-slate-600">Reviewer names are prototype attribution only, not verified identity. Stage assignments and verified permission enforcement are not configured; no authoritative Global or Regional decision can be submitted here.</p>
                   <div className="grid grid-cols-2 gap-2 mt-2"><Field label="Global decision" value={currentDecision} /><Field label="Regional confirmation" value={regionalDecision} /></div>
@@ -458,7 +493,7 @@ export default function Workspace() {
                   : <p className="text-xs text-slate-500">No review events recorded.</p>}
               </>}
             </div></ScrollArea>
-          </> : <div className="flex-1 flex items-center justify-center text-slate-400 text-sm">{detailLoading ? 'Loading details…' : 'Select a candidate'}</div>}
+          </> : <div className="flex-1 flex items-center justify-center text-slate-400 text-sm">{loading || detailLoading ? 'Loading details…' : candidates.length ? 'Select an action from the current results' : 'No matching actions'}</div>}
         </Panel>
       </PanelGroup>
     </div>
@@ -467,7 +502,7 @@ export default function Workspace() {
 
 function FilterSelect({ label, value, options, onChange }: { label: string; value: string; options: ReadonlyArray<readonly [string, string]>; onChange: (value: string) => void }) {
   return <select aria-label={label} value={value} onChange={e => onChange(e.target.value)} className="h-8 min-w-0 w-full rounded-md border border-input bg-background px-2 text-[10px] text-foreground">
-    <option value="All">All {label}</option>{options.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+    <option value="All">{label === 'Country' ? 'All countries' : label === 'Stream' ? 'All streams' : 'All ' + label}</option>{options.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
   </select>;
 }
 

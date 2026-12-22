@@ -346,8 +346,10 @@ export const ListCandidateReviewsParams = zod.object({
 })
 
 export const ListCandidateReviewsResponse = zod.object({
+  "dataset_id": zod.string(),
   "events": zod.array(zod.object({
   "event_id": zod.string(),
+  "dataset_id": zod.string().optional(),
   "candidate_id": zod.string(),
   "reviewer_id": zod.string().optional(),
   "reviewer_name": zod.string().optional(),
@@ -374,6 +376,8 @@ export const SubmitCandidateReviewParams = zod.object({
 
 
 export const SubmitCandidateReviewBody = zod.object({
+  "request_id": zod.uuid().optional().describe('UUID v4 for this submission. Reuse only for identical retries. Returned as event_id.'),
+  "expected_dataset_id": zod.string().optional(),
   "stage": zod.enum(['Global', 'Regional']),
   "decision": zod.enum(['Approve', 'Revise', 'Reject', 'Consolidate', 'Needs Discussion', 'Confirm', 'Confirm with Revision', 'Disagree', 'Pending']),
   "comment": zod.string().nullish(),
@@ -382,6 +386,7 @@ export const SubmitCandidateReviewBody = zod.object({
 
 export const SubmitCandidateReviewResponse = zod.object({
   "event_id": zod.string(),
+  "dataset_id": zod.string().optional(),
   "candidate_id": zod.string(),
   "reviewer_id": zod.string().optional(),
   "reviewer_name": zod.string().optional(),
@@ -539,6 +544,28 @@ export const ExportFinalApprovedCsvResponse = zod.unknown()
  * @summary Export every append-only reviewer decision with reviewer ID and name
  */
 export const ExportReviewHistoryCsvResponse = zod.unknown()
+
+
+/**
+ * @summary Back up the active dataset's review events with exact comments and UTC timestamps
+ */
+export const ExportReviewHistoryJsonResponse = zod.object({
+  "format": zod.enum(['review-history-v1']),
+  "dataset_id": zod.string(),
+  "events": zod.array(zod.object({
+  "event_id": zod.string(),
+  "dataset_id": zod.string().optional(),
+  "candidate_id": zod.string(),
+  "reviewer_id": zod.string().optional(),
+  "reviewer_name": zod.string().optional(),
+  "stage": zod.string(),
+  "decision": zod.string(),
+  "comment": zod.string().nullish(),
+  "assessment_revision": zod.number(),
+  "created_at": zod.string(),
+  "identity_verified": zod.boolean().optional()
+}))
+})
 
 
 /**

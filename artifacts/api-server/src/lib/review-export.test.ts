@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import express from "express";
 import { pool } from "@workspace/db";
-import { AuthenticateReviewerResponse, ListCandidatesResponse } from "@workspace/api-zod";
+import {
+  AuthenticateReviewerResponse, ExportReviewHistoryJsonResponse,
+  ListCandidatesResponse, SubmitCandidateReviewResponse,
+} from "@workspace/api-zod";
 import reviewersRouter from "../routes/reviewers.js";
 import compactRouter from "../routes/compact-v5.js";
 import legacyExportRouter from "../routes/export.js";
@@ -117,6 +121,32 @@ test("isolated API: Tanvi selection, save/reload, all exports and revision isola
       });
       assert.equal(response.status, 201, await response.text());
     };
+    const requestId = randomUUID();
+    const attempt = (extra: Record<string, unknown> = {}, token = identity.token) =>
+      fetch(base + "/candidates/" + id + "/reviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ stage: "Global", decision: "Reject", comment: "- unchanged",
+          expected_dataset_id: dataset_id, expected_assessment_revision: candidate.assessment_revision,
+          request_id: requestId, ...extra }),
+      });
+    const parallel = await Promise.all([attempt(), attempt()]);
+    assert.deepEqual(parallel.map(r => r.status), [201, 201]);
+    const receipts = await Promise.all(parallel.map(async r => SubmitCandidateReviewResponse.parse(await r.json())));
+    assert.deepEqual(receipts[0], receipts[1]);
+    assert.equal(receipts[0]?.event_id, requestId);
+    assert.equal((await attempt({ request_id: 'invalid' })).status, 400);
+    assert.equal((await attempt({ decision: 'Approve' })).status, 409);
+    assert.equal((await attempt({ comment: 'edited' })).status, 409);
+    assert.equal((await attempt({ expected_dataset_id: 'not-the-same' })).status, 409);
+    assert.equal((await attempt({}, (await authenticate("Billy")).token)).status, 409);
+    const transfer = ExportReviewHistoryJsonResponse.parse(await (await get("/export/review-history.json")).json());
+    const exported = transfer.events.filter(event => event.event_id === requestId);
+    assert.equal(exported.length, 1);
+    assert.ok(exported[0]);
+    assert.equal(exported[0].comment, "- unchanged");
+    assert.match(exported[0].created_at, /T.*[.]\d{6}Z$/);
+    assert.equal(transfer.dataset_id, dataset_id);
     await save("Global", "Reject", "Earlier opinion");
     await save("Global", "Approve", comment);
     await save("Regional", "Disagree", "Must not overwrite Global export opinion");
@@ -196,6 +226,9 @@ test("isolated API: Tanvi selection, save/reload, all exports and revision isola
        WHERE dataset_id=$1 AND candidate_id=$2 AND assessment_revision=$3`,
       [dataset_id, id, candidate.assessment_revision],
     );
+    // Replaying a receipt is safe after a new revision. A new stale vote is rejected.
+    assert.equal((await attempt()).status, 201);
+    assert.equal((await attempt({ request_id: randomUUID() })).status, 409);
     assert.equal((await download("master")).rows.find(row => row.Candidate_ID === id)?.tanvi_decision, "");
     assert.deepEqual((await listRow()).latest_global_opinions, []);
     assert.ok((await download("evidence")).rows.filter(row => row.candidate_id === id).every(row => row.tanvi_decision === ""));

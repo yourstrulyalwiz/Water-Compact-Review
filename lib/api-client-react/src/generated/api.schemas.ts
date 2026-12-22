@@ -330,6 +330,9 @@ export const ReviewEventInputDecision = {
 } as const;
 
 export interface ReviewEventInput {
+  /** UUID v4 for this submission. Reuse only for identical retries. Returned as event_id. */
+  request_id?: string;
+  expected_dataset_id?: string;
   stage: ReviewEventInputStage;
   decision: ReviewEventInputDecision;
   /** @nullable */
@@ -340,6 +343,7 @@ export interface ReviewEventInput {
 
 export interface ReviewEvent {
   event_id: string;
+  dataset_id?: string;
   candidate_id: string;
   reviewer_id?: string;
   reviewer_name?: string;
@@ -353,6 +357,7 @@ export interface ReviewEvent {
 }
 
 export interface ReviewEventsResponse {
+  dataset_id: string;
   events: ReviewEvent[];
   has_unresolved_disagreement: boolean;
 }
@@ -572,4 +577,17 @@ export const ExportFinalApprovedCsvTargetDateStatus = {
   Unassessed: 'Unassessed',
   Outside_scope: 'Outside scope',
 } as const;
+
+export type ExportReviewHistoryJson200Format = typeof ExportReviewHistoryJson200Format[keyof typeof ExportReviewHistoryJson200Format];
+
+
+export const ExportReviewHistoryJson200Format = {
+  'review-history-v1': 'review-history-v1',
+} as const;
+
+export type ExportReviewHistoryJson200 = {
+  format: ExportReviewHistoryJson200Format;
+  dataset_id: string;
+  events: ReviewEvent[];
+};
 

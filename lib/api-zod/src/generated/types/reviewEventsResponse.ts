@@ -8,6 +8,7 @@
 import type { ReviewEvent } from './reviewEvent';
 
 export interface ReviewEventsResponse {
+  dataset_id: string;
   events: ReviewEvent[];
   has_unresolved_disagreement: boolean;
 }

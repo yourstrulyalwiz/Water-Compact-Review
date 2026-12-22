@@ -27,6 +27,7 @@ import type {
   ExportDecisionsCsvParams,
   ExportFinalApprovedCsvParams,
   ExportMasterCsvParams,
+  ExportReviewHistoryJson200,
   FinalizationInput,
   HealthStatus,
   JsonRecord,
@@ -1989,6 +1990,83 @@ export function useExportReviewHistoryCsv<TData = Awaited<ReturnType<typeof expo
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
   const queryOptions = getExportReviewHistoryCsvQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getExportReviewHistoryJsonUrl = () => {
+
+
+
+
+  return `/api/export/review-history.json`
+}
+
+/**
+ * @summary Back up the active dataset's review events with exact comments and UTC timestamps
+ */
+export const exportReviewHistoryJson = async ( options?: Parameters<typeof customFetch>[1]): Promise<ExportReviewHistoryJson200> => {
+
+  return customFetch<ExportReviewHistoryJson200>(getExportReviewHistoryJsonUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getExportReviewHistoryJsonQueryKey = () => {
+    return [
+    `/api/export/review-history.json`
+    ] as const;
+    }
+
+
+export const getExportReviewHistoryJsonQueryOptions = <TData = Awaited<ReturnType<typeof exportReviewHistoryJson>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof exportReviewHistoryJson>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getExportReviewHistoryJsonQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof exportReviewHistoryJson>>> = ({ signal }) => exportReviewHistoryJson({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof exportReviewHistoryJson>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ExportReviewHistoryJsonQueryResult = NonNullable<Awaited<ReturnType<typeof exportReviewHistoryJson>>>
+export type ExportReviewHistoryJsonQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Back up the active dataset's review events with exact comments and UTC timestamps
+ */
+
+export function useExportReviewHistoryJson<TData = Awaited<ReturnType<typeof exportReviewHistoryJson>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof exportReviewHistoryJson>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getExportReviewHistoryJsonQueryOptions(options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 
