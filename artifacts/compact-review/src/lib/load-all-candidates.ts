@@ -12,15 +12,23 @@ export async function loadAllCandidates(
   }
   const all = [...rows];
   if (rows.length !== Math.min(pageSize, first.total)) throw new Error('Incomplete first candidate page.');
-  for (let page = 2; all.length < first.total; page++) {
-    const response = await read(`/api/candidates?page=${page}&limit=${pageSize}`);
-    const next = response?.candidates ?? response?.items;
-    if (response?.dataset_id !== first.dataset_id || response?.total !== first.total ||
-        response?.page !== page || response?.limit !== pageSize ||
-        !Array.isArray(next) || next.length !== Math.min(pageSize, first.total - all.length)) {
-      throw new Error('Candidate data changed or a page is incomplete. Please reload to retry.');
+  const totalPages = Math.ceil(first.total / pageSize);
+  if (totalPages > 1) {
+    const pages = Array.from({ length: totalPages - 1 }, (_, i) => i + 2);
+    const responses = await Promise.all(
+      pages.map(page => read(`/api/candidates?page=${page}&limit=${pageSize}`)),
+    );
+    for (let i = 0; i < pages.length; i++) {
+      const page = pages[i]!;
+      const response = responses[i];
+      const next = response?.candidates ?? response?.items;
+      if (response?.dataset_id !== first.dataset_id || response?.total !== first.total ||
+          response?.page !== page || response?.limit !== pageSize ||
+          !Array.isArray(next) || next.length !== Math.min(pageSize, first.total - all.length)) {
+        throw new Error('Candidate data changed or a page is incomplete. Please reload to retry.');
+      }
+      all.push(...next);
     }
-    all.push(...next);
   }
   const ids = all.map(row => row?.candidate_id ?? row?.Candidate_ID ?? row?.id);
   if (ids.some(id => typeof id !== 'string' || !id) || new Set(ids).size !== first.total) {

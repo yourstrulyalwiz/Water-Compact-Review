@@ -1,6 +1,7 @@
 import express, { type Express } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
+import { gzip } from "node:zlib";
 import router from "./routes";
 import { logger } from "./lib/logger";
 
@@ -71,6 +72,33 @@ app.use(
 );
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Compress large JSON responses so multi-thousand-candidate datasets load fast
+// over the network without adding external middleware dependencies.
+app.use((req, res, next) => {
+  const accept = String(req.headers["accept-encoding"] ?? "");
+  if (!/\bgzip\b/i.test(accept)) return next();
+  const originalJson = res.json.bind(res);
+  res.json = ((body: unknown) => {
+    const payload = Buffer.from(JSON.stringify(body), "utf8");
+    if (payload.length < 1024) {
+      return originalJson(body);
+    }
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.vary("Accept-Encoding");
+    gzip(payload, (err, compressed) => {
+      if (err) {
+        res.send(payload);
+        return;
+      }
+      res.setHeader("Content-Encoding", "gzip");
+      res.setHeader("Content-Length", String(compressed.length));
+      res.send(compressed);
+    });
+    return res;
+  }) as typeof res.json;
+  next();
+});
 
 app.use("/api", router);
 

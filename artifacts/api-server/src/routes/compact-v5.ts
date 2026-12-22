@@ -337,8 +337,22 @@ router.get("/candidates", async (req: any, res): Promise<void> => {
   rows = applyFilters(rows, q);
   const page = Math.max(1, Number.parseInt(q.page ?? "1", 10) || 1);
   const limit = Math.min(500, Math.max(1, Number.parseInt(q.limit ?? "50", 10) || 50));
+  const slice = rows.slice((page - 1) * limit, page * limit).map((row) => {
+    const {
+      raw_row: _rawRow,
+      source_row: _sourceRow,
+      assessment_data: _assessmentData,
+      current_assessment: _currentAssessment,
+      baseline,
+      ...rest
+    } = row;
+    return {
+      ...rest,
+      baseline: { candidate_stream: baseline?.candidate_stream ?? row.candidate_stream },
+    };
+  });
   res.json({
-    candidates: rows.slice((page - 1) * limit, page * limit),
+    candidates: slice,
     total: rows.length,
     page,
     limit,
